@@ -1,0 +1,119 @@
+// Проверки внутри страницы (test-mock.html, поддельная база с образцом данных). Запускает proverki.js:
+// вставляет этот текст в открытую страницу и ждёт строки «OK …» / «FAIL …».
+(async()=>{
+const out=[];const ok=(n,c,x)=>out.push((c?"OK  ":"FAIL ")+n+(c?"":" :: "+JSON.stringify(x)));
+const W=ms=>new Promise(r=>setTimeout(r,ms));const $=s=>document.querySelector(s);const $$=s=>[...document.querySelectorAll(s)];
+const txt=()=>$("#main").innerText;
+const type=(el,v)=>{el.value=v;el.dispatchEvent(new Event("input",{bubbles:true}))};
+const key=(el,k)=>el.dispatchEvent(new KeyboardEvent("keydown",{key:k,bubbles:true,cancelable:true}));
+const askBtn=async(l,wait=900)=>{await W(wait);const b=$$(".ask .btn").find(b=>b.textContent===l);if(b)b.click();await W(600)};
+const id=n=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
+const nav=async h=>{location.hash=h;await W(150)};
+const back=()=>document.dispatchEvent(new Event("visibilitychange"));
+const item=n=>__db.w_items.find(i=>i.name===n);
+const open=async n=>{$$("[data-item]").find(b=>b.innerText.includes(n)).click();await W(100)};
+window.addEventListener("error",e=>out.push("FAIL js "+e.message));
+window.addEventListener("unhandledrejection",e=>out.push("FAIL rej "+(e.reason&&e.reason.message)));
+try{
+await W(500);
+ok("загрузилось",txt().includes("Дача"),txt());
+ok("счётчик видим",!$("#cntCheck").classList.contains("off"));
+// пусто у места
+await nav("p="+id(2));ok("место с вложенной пустой сумкой",/Шкаф в коридоре[\s\S]*пусто · 1 место внутри/.test(txt()),txt());
+__db.w_items.push({id:id(150),user_id:"u1",place_id:id(7),name:"Шарф",qty:1,note:null,check_on:null});
+back();await W(200);
+ok("вещь глубже — не пусто",/Шкаф в коридоре[\s\S]*1 вещь · 1 место внутри/.test(txt()),txt());
+// быстрая строка
+await nav("p="+id(3));ok("пометка тревожная",/тревожная/.test($(".ptitle").innerText),$(".ptitle").innerText);
+const n0=__db.w_items.length;
+for(const v of ["×5","x5","5 шт","  х 5"]){type($("#quickName"),v);$("#quick").requestSubmit();await W(50)}
+ok("×5 без названия не создаётся",__db.w_items.length===n0,__db.w_items.length);
+type($("#quickName"),"Кабель ×9999999");$("#quick").requestSubmit();await W(50);
+ok("больше предела — нет",__db.w_items.length===n0&&$("#quickName").value==="Кабель ×9999999");
+type($("#quickName"),"Недописан");$("#quickName").focus();$("#quickName").setSelectionRange(3,3);
+back();await W(200);
+ok("черновик после обновления",$("#quickName").value==="Недописан"&&document.activeElement===$("#quickName")&&$("#quickName").selectionStart===3,[$("#quickName").value,$("#quickName").selectionStart]);
+type($("#q"),"мышка");await W(50);type($("#q"),"");await W(50);ok("черновик после поиска",$("#quickName").value==="Недописан");
+await nav("p="+id(4));ok("у другого места пусто",$("#quickName").value==="");
+await nav("p="+id(3));ok("вернулась — на месте",$("#quickName").value==="Недописан");
+type($("#quickName"),"Мех 3");$("#quick").requestSubmit();await W(100);ok("Мех 3 — название",!!item("Мех 3")&&item("Мех 3").qty===1);
+type($("#quickName"),"Ручка x2");$("#quick").requestSubmit();await W(100);ok("Ручка x2",item("Ручка")&&item("Ручка").qty===2);
+type($("#quickName"),"Скрепка*4");$("#quick").requestSubmit();await W(100);ok("Скрепка*4",item("Скрепка")&&item("Скрепка").qty===4);
+type($("#quickName"),"Лист 7 шт");$("#quick").requestSubmit();await W(100);ok("Лист 7 шт",item("Лист")&&item("Лист").qty===7&&$("#quickName").value==="");
+// поиск
+const s=async q=>{type($("#q"),q);await W(50);return txt()};
+let t=await s("телефон зарядк");ok("порядок слов",/Зарядка для телефона/.test(t),t);
+ok("подсветка двух слов",$$("mark").some(m=>/телефон/i.test(m.textContent))&&$$("mark").some(m=>/зарядк/i.test(m.textContent)));
+t=await s("ТУШЕНКА");ok("ё и заметка подсвечены",$$(".meta mark").some(m=>m.textContent==="тушёнка"),t);
+t=await s("шкаф");ok("только места — без «не нашлось»",/Шкаф в коридоре/.test(t)&&!/не нашлось/.test(t),t);
+t=await s("кроватью");ok("заметка места",$$(".meta mark").some(m=>m.textContent==="кроватью"),t);
+t=await s("<b>zzz");ok("ничего",/Ничего не нашлось: «<b>zzz»/.test(t),t);
+await s("");
+// вещь: вопрос, Enter, пустое имя, предел
+await open("Провод HDMI");key(document.body,"Escape");await W(100);ok("без правок Esc закрывает сразу",!$(".modal"));await W(500);
+await open("Провод HDMI");type($("#iNote"),"новое");key(document.body,"Escape");await W(100);ok("вопрос",/Сохранить изменения/.test($(".ask").innerText));
+$$(".ask .btn")[0].click();await W(50);ok("сразу не принимается",!!$(".ask"));
+await askBtn("Остаться");ok("осталась",$("#iNote")&&$("#iNote").value==="новое");
+$(".ov").click();await W(50);ok("мимо — вопрос",!!$(".ask"));await askBtn("Сохранить");ok("сохранила",!$(".modal")&&item("Провод HDMI").note==="новое");
+await open("Провод HDMI");type($("#iNote"),"zzz");$("[data-close]").click();await askBtn("Не сохранять");ok("не сохранять",!$(".modal")&&item("Провод HDMI").note==="новое");
+await open("Провод HDMI");type($("#iName"),"  ");$("#iSave").click();await W(50);ok("пустое имя — объяснение",$("#iName")&&$("#iName").validationMessage==="Впиши название",$("#iName")&&$("#iName").validationMessage);
+type($("#iName"),"Провод HDMI");type($("#iQty"),"9999999");$("#iSave").click();await W(50);ok("предел в окне",!!$("#iSave"));
+type($("#iQty"),"3");key($("#iNote"),"Enter");await W(50);ok("Enter в заметке не сохраняет",!!$("#iSave"));
+key($("#iQty"),"Enter");await W(600);ok("Enter сохраняет",!$(".modal")&&item("Провод HDMI").qty===3);
+// Назад
+const hash=location.hash;await open("Провод HDMI");history.back();await W(300);ok("Назад закрывает окно",!$(".modal")&&location.hash===hash,location.hash);
+await open("Провод HDMI");type($("#iNote"),"qqq");history.back();await W(300);ok("Назад с набранным — вопрос",!!$(".ask")&&location.hash===hash);
+history.back();await W(300);ok("Назад на вопросе — остаться",!$(".ask")&&$("#iNote").value==="qqq"&&location.hash===hash);
+key(document.body,"Escape");await askBtn("Не сохранять");ok("закрыто",!$(".modal")&&location.hash===hash&&!history.state,history.state);
+// удаление вещи
+await open("Скрепка");$("#iDel").click();await W(20);$$(".ask .btn")[1].click();await W(20);ok("двойной щелчок не удаляет",!!$(".ask")&&!!item("Скрепка"));
+await askBtn("Удалить");ok("удалена",!item("Скрепка")&&!$(".modal"));
+// правило
+await nav("t=check");$("#addRule").click();await W(150);const h0=$(".modal").offsetHeight;ok("фокус в правиле",document.activeElement.id==="rName");
+type($("#rName"),"Провод HDMI для монитора");ok("слова подставились",$("#rWords").value==="провод hdmi монитор",$("#rWords").value);
+type($("#rWords"),"а");ok("высота не меняется",$(".modal").offsetHeight===h0,[h0,$(".modal").offsetHeight]);
+type($("#rWords"),"провод usb");ok("пробел — все сразу",/ничего/.test($("#rPrev").innerText),$("#rPrev").innerText);
+type($("#rWords"),"hdmi провод, шарф");ok("запятая — варианты",/Провод HDMI/.test($("#rPrev").innerText)&&/Шарф/.test($("#rPrev").innerText));
+type($("#rName"),"Другое");ok("свои слова не затираются",$("#rWords").value==="hdmi провод, шарф");
+key($("#rName"),"Enter");await W(600);ok("правило сохранено",__db.w_rules.some(r=>r.name==="Другое"&&r.words.length===2));
+// ×0
+item("Зарядка для телефона").qty=0;back();await W(200);
+ok("×0 не «есть»",!/×0/.test(txt())&&/нет ни одной/.test(txt()),txt());
+ok("лишнее осталось",/2 вместо 1 — лишние переложить/.test(txt()),txt());
+// место: двойник
+await nav("p="+id(1));$("#addPlace").click();await W(100);type($("#pName"),"тревожный  Рюкзак");$("#pSave").click();await W(100);
+ok("двойник — вопрос",/уже есть/.test(($(".ask")||{}).innerText||""));
+await askBtn("Остаться");ok("осталось окно",!!$("#pName"));
+type($("#pName"),"Новая коробка");$("#pSave").click();await W(900);ok("создано и перешли",/Новая коробка/.test($(".ptitle").innerText)&&!$(".modal"),txt());
+await nav("p="+id(7));$("#editPlace").click();await W(100);ok("список: место — путь",$$("#pParent option").some(o=>o.textContent==="Шкаф в коридоре — Квартира в городе"),$$("#pParent option").map(o=>o.textContent));
+$$(".emojis button")[0].click();key(document.body,"Escape");await W(50);ok("значок — тоже правка",!!$(".ask"));await askBtn("Не сохранять");
+// удаление места
+await nav("p="+id(1));$("#editPlace").click();await W(100);$("#pDel").click();await W(50);const at=$(".ask").innerText;
+ok("куда переедут",/мест[ао]? переедут на верхний уровень/.test(at)&&/1 вещь переедет в «Без места»/.test(at),at);
+await askBtn("Удалить");await W(300);
+ok("место удалено, всё переехало",!__db.w_places.some(p=>p.id===id(1))&&__db.w_places.find(p=>p.id===id(3)).parent_id===null&&__db.w_items.find(i=>i.id===id(108)).place_id===null);
+await nav("p="+id(7));$("#editPlace").click();await W(100);$("#pDel").click();await W(50);ok("внутрь родителя",/1 вещь переедет в «Шкаф в коридоре»/.test($(".ask").innerText),$(".ask").innerText);
+await askBtn("Остаться");key(document.body,"Escape");await W(600);
+// нет связи
+await nav("p="+id(4));const before=txt();window.__offline=true;back();await W(300);
+ok("нет связи — список на месте",txt()===before);ok("сообщение",/Нет связи — показано/.test($(".toast").innerText));
+type($("#quickName"),"Спички");$("#quick").requestSubmit();await W(300);
+ok("не сохранилось — текст вернулся",$("#quickName").value==="Спички"&&!/Спички/.test(txt()),txt());
+ok("сообщение 2",/Не удалось сохранить: нет связи/.test($(".toast").innerText),$(".toast").innerText);
+await open("Консервы");type($("#iNote"),"горошек");$("#iSave").click();await W(700);
+ok("окно вернулось с набранным",$("#iNote")&&$("#iNote").value==="горошек"&&/тушёнка/.test(txt())&&!/горошек/.test(txt()),txt());
+window.__offline=false;$("#iSave").click();await W(700);ok("связь есть — сохранилось",!$(".modal")&&item("Консервы").note==="горошек"&&/горошек/.test(txt()));
+window.__offline=true;$("#editPlace").click();await W(100);$("#pDel").click();await askBtn("Удалить");
+ok("без связи место не удалилось",__db.w_places.some(p=>p.id===id(4))&&/Консервы/.test(txt()),txt());
+await open("Консервы");$("#iDel").click();await askBtn("Удалить");ok("без связи вещь вернулась",/Консервы/.test(txt())&&!!item("Консервы"),txt());window.__offline=false;
+// справка и настройки
+$("#help").click();await W(100);const hh=$(".modal").offsetHeight;$$(".help details").forEach(d=>d.open=true);await W(50);
+ok("справка не растёт",$(".modal").offsetHeight===hh,[hh,$(".modal").offsetHeight]);$(".modal [data-close]").click();await W(600);
+$("#gear").click();await W(100);ok("📁 со словами",/Выбрать файл/.test($("#imp").innerText));$(".modal [data-close]").click();await W(600);ok("всё закрыто",!$(".modal")&&!history.state);
+// больше 1000 вещей: база отдаёт по 1000 за раз (заглушка режет так же), загрузка — порциями
+for(let i=0;i<2500;i++)__db.w_items.push({id:"10000000-0000-4000-8000-"+String(i).padStart(12,"0"),user_id:"u1",place_id:null,name:"Вещь "+i,qty:1,note:null,check_on:null});
+const total=__db.w_items.length;await nav("");back();await W(800);
+ok("больше 1000 вещей — видны все",new RegExp("Без места\\n"+(total-__db.w_items.filter(i=>i.place_id).length)+" вещ").test(txt()),txt().slice(0,300));
+}catch(e){out.push("FAIL EXC "+e.stack)}
+return out.join("\n");
+})()

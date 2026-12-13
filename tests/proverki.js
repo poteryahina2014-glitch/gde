@@ -1,0 +1,101 @@
+// Проверки «Где что лежит» — перед каждой выкладкой (красное — не выкладывать).
+// Невидимый Chrome (или Edge) открывает docs/test-mock.html — настоящая страница с поддельной базой в памяти, без входа.
+// Сначала stranica.js (проверки внутри страницы), потом настоящие щелчки и клавиши через DevTools — на телефоне 375 и ПК 1200.
+// Запуск:  node tests/proverki.js        Ответ: 0 — всё прошло, 1 — есть FAIL, 2 — не запустилось или не уложилось в 4 минуты.
+// Снимки экрана — во временной папке, путь — в конце вывода.
+const http=require("http"),fs=require("fs"),path=require("path"),os=require("os"),{spawn}=require("child_process");
+const docs=path.join(__dirname,"..","docs"),sp=fs.mkdtempSync(path.join(os.tmpdir(),"gde-proverki-"));
+let fails=0;
+if(!fs.existsSync(path.join(docs,"test-mock.html"))){console.log("Нет docs/test-mock.html (заглушка не в git) — проверки не запустить");process.exit(2)}
+const BR=["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe","C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"].find(f=>fs.existsSync(f));
+if(!BR){console.log("Нет ни Chrome, ни Edge");process.exit(2)}
+let ch=null;
+const stop=setTimeout(()=>{console.log("FAIL не уложилось в 4 минуты");if(ch)ch.kill();process.exit(2)},240000);
+const T={".html":"text/html",".js":"text/javascript",".css":"text/css",".json":"application/json",".png":"image/png"};
+const srv=http.createServer((q,r)=>{const f=path.join(docs,decodeURIComponent(q.url.split("?")[0]));fs.readFile(f,(e,d)=>{if(e){r.writeHead(404);r.end();return}r.writeHead(200,{"Content-Type":T[path.extname(f)]||"text/plain","Cache-Control":"no-store"});r.end(d)})});
+const W=ms=>new Promise(r=>setTimeout(r,ms));
+(async()=>{
+await new Promise(r=>srv.listen(0,"127.0.0.1",r));const port=srv.address().port;
+const prof=fs.mkdtempSync(path.join(sp,"p"));
+ch=spawn(BR,["--headless=new","--disable-gpu","--no-first-run","--remote-debugging-port=0","--user-data-dir="+prof,"about:blank"],{stdio:"ignore"});
+let dp;for(let i=0;i<60&&!dp;i++){await W(200);try{dp=fs.readFileSync(path.join(prof,"DevToolsActivePort"),"utf8").split("\n")[0]}catch(e){}}
+const list=await(await fetch(`http://127.0.0.1:${dp}/json`)).json();
+const ws=new WebSocket(list.find(x=>x.type==="page").webSocketDebuggerUrl);await new Promise(r=>ws.onopen=r);
+let n=0;const wait={};const errs=[];
+ws.onmessage=m=>{const d=JSON.parse(m.data);if(d.id){wait[d.id](d.result||d.error);delete wait[d.id]}else if(d.method==="Runtime.exceptionThrown")errs.push(d.params.exceptionDetails.exception.description)};
+const C=(method,params={})=>new Promise(r=>{const id=++n;wait[id]=r;ws.send(JSON.stringify({id,method,params}))});
+const J=async e=>(await C("Runtime.evaluate",{expression:e,awaitPromise:true,returnByValue:true})).result.value;
+await C("Runtime.enable");await C("Page.enable");
+const size=(w,h,mob)=>C("Emulation.setDeviceMetricsOverride",{width:w,height:h,deviceScaleFactor:1,mobile:!!mob});
+const dark=v=>C("Emulation.setEmulatedMedia",{features:[{name:"prefers-color-scheme",value:v?"dark":"light"}]});
+const at=async sel=>J(`(()=>{const e=${sel.startsWith("(")?sel:`document.querySelector(${JSON.stringify(sel)})`};if(!e)return null;e.scrollIntoView({block:"nearest"});const r=e.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()`);
+const tap=async(x,y,cnt=1)=>{await C("Input.dispatchMouseEvent",{type:"mousePressed",x,y,button:"left",clickCount:cnt});await C("Input.dispatchMouseEvent",{type:"mouseReleased",x,y,button:"left",clickCount:cnt})};
+const click=async(sel,times=1,gap=120)=>{const p=await at(sel);if(!p){console.log("нет элемента",sel);return}for(let i=1;i<=times;i++){await tap(p[0],p[1],i);if(i<times)await W(gap)}await W(450)};
+const type=async t=>{await C("Input.insertText",{text:t});await W(50)};
+const key=async k=>{const o={key:k,code:k,windowsVirtualKeyCode:k==="Enter"?13:27,text:k==="Enter"?"\r":undefined};await C("Input.dispatchKeyEvent",{type:"keyDown",...o});await C("Input.dispatchKeyEvent",{type:"keyUp",...o});await W(450)};
+const shot=async f=>{const r=await C("Page.captureScreenshot",{format:"png"});fs.writeFileSync(path.join(sp,f+".png"),Buffer.from(r.data,"base64"))};
+const ok=(n,c,x)=>{if(!c)fails++;console.log((c?"OK   ":"FAIL ")+n+(c?"":" "+JSON.stringify(x)))};
+const txtBtn=(root,t)=>`([...document.querySelectorAll(${JSON.stringify(root)})].find(b=>b.innerText.includes(${JSON.stringify(t)})))`;
+const load=async h=>{await C("Page.navigate",{url:"about:blank"});await W(200);await C("Page.navigate",{url:`http://127.0.0.1:${port}/test-mock.html#${h||""}`});await W(1300)};
+const has=n=>J(`__db.w_items.some(i=>i.name===${JSON.stringify(n)})`);
+const P=k=>"p=00000000-0000-4000-8000-"+String(k).padStart(12,"0");
+// проверки внутри страницы
+await size(1200,850,false);await load();
+const res=await J(fs.readFileSync(path.join(__dirname,"stranica.js"),"utf8"));
+if(!res){ok("проверки страницы вернули ответ",false,"пусто")}
+else for(const l of res.split("\n")){if(l.startsWith("FAIL"))fails++;console.log(l)}
+for(const [w,h,m,tag] of [[375,760,true,"m"],[1200,850,false,"d"]]){
+  await size(w,h,m);await dark(false);console.log("== "+w);
+  await load(P(3));
+  // настоящий двойной и тройной щелчок по корзине
+  await click(txtBtn("[data-item]","Мышка"));await click("#iDel",3,150);ok("тройной щелчок по 🗑 не удаляет",await has("Мышка запасная"));
+  await J(`document.querySelector(".ask")&&document.querySelectorAll(".ask .btn")[0].click()`);await W(500);
+  ok("окно вещи на месте",await J(`!!document.querySelector("#iName")`));
+  await key("Escape");
+  // двойной щелчок по вещи не открывает/не закрывает лишнего
+  await click(txtBtn("[data-item]","Мышка"),2);ok("двойной щелчок по строке — окно открыто",await J(`!!document.querySelector("#iName")`));
+  // набор и Enter
+  await click("#iNote");await type(" ещё");await click("#iName");await key("Enter");
+  ok("Enter сохранил",await J(`__db.w_items.find(i=>i.name==="Мышка запасная").note.includes("ещё")`));
+  ok("после Enter окно закрыто",await J(`!document.querySelector(".modal")`));
+  // пустое название
+  await click(txtBtn("[data-item]","Мышка"));await J(`document.querySelector("#iName").value=""`);await click("#iSave");await shot(tag+"-empty");
+  await key("Escape");await shot(tag+"-ask");
+  const aw=await J(`(()=>{const m=document.querySelector(".ask .modal");return [m.scrollWidth<=m.clientWidth,[...m.querySelectorAll(".btn")].every(b=>b.scrollWidth<=b.clientWidth+1),m.getBoundingClientRect().right<=innerWidth]})()`);ok("вопрос помещается",aw&&aw.every(Boolean),aw);
+  await W(800);await click(txtBtn(".ask .btn","Не сохранять"),2);ok("двойной щелчок «Не сохранять» ничего не открыл",await J(`!document.querySelector(".modal")`));
+  // удаление места
+  await load(P(1));await click("#editPlace");await shot(tag+"-place");const ph=await J(`document.querySelector(".modal").offsetHeight`);
+  await click("#pDel");await shot(tag+"-delplace");ok("окно под вопросом не выросло",ph===await J(`document.querySelector("#modalRoot .modal").offsetHeight`));
+  const col=await J(`(()=>{const c=getComputedStyle(document.querySelector(".btn.del"));return [c.color,c.backgroundColor]})()`);console.log("цвета:",col);
+  await click(txtBtn(".ask .btn","Остаться"));await key("Escape");
+  // правило
+  await load("t=check");const tabs0=await J(`[...document.querySelectorAll(".tabs button")].map(b=>b.getBoundingClientRect().left)`);
+  await shot(tag+"-check");await click("#addRule");await type("Провод HDMI");const rh=await J(`document.querySelector(".modal").offsetHeight`);await shot(tag+"-rule");
+  // подставленные слова: первый щелчок выделяет их целиком — набранное заменяет, а не склеивается; второй — дописывает
+  await click("#rWords");await type("hdmi");ok("подставленные слова заменились набранным",await J(`document.querySelector("#rWords").value`)==="hdmi",await J(`document.querySelector("#rWords").value`));
+  await click("#rWords");await type(" кабель");ok("второй щелчок — дописывается",await J(`document.querySelector("#rWords").value`)==="hdmi кабель",await J(`document.querySelector("#rWords").value`));
+  await J(`(()=>{const e=document.querySelector("#rWords");e.value="а";e.dispatchEvent(new Event("input"))})()`);ok("окно правила не растёт",rh===await J(`document.querySelector(".modal").offsetHeight`));
+  ok("окно правила помещается",await J(`(()=>{const m=document.querySelector(".modal");return m.scrollHeight<=m.clientHeight+1})()`),await J(`[document.querySelector(".modal").scrollHeight,document.querySelector(".modal").clientHeight]`));
+  await key("Escape");await W(500);await click(txtBtn(".ask .btn","Не сохранять"));
+  await J(`(()=>{__db.w_places.forEach(p=>p.kit=false);__db.w_items.forEach(i=>i.check_on=null);document.dispatchEvent(new Event("visibilitychange"))})()`);await W(300);
+  const tabs1=await J(`[...document.querySelectorAll(".tabs button")].map(b=>b.getBoundingClientRect().left)`);ok("вкладки не сдвинулись без счётчиков",JSON.stringify(tabs0)===JSON.stringify(tabs1),[tabs0,tabs1]);
+  // справка
+  await click("#help");const hh=await J(`document.querySelector(".modal").offsetHeight`);await shot(tag+"-help0");await J(`document.querySelectorAll(".help details").forEach(d=>d.open=true)`);ok("справка не растёт",hh===await J(`document.querySelector(".modal").offsetHeight`));await shot(tag+"-help1");await key("Escape");
+  await load(P(4));await shot(tag+"-kit");
+  await click("#q");await type("телефон зарядк");await shot(tag+"-search");
+  await load();await J(`__offline=true;document.dispatchEvent(new Event("visibilitychange"))`);await W(300);await shot(tag+"-offline");
+  await load(P(1));await J(`document.querySelector("#editPlace")`);
+  await dark(true);await load(P(1));await click("#editPlace");await click("#pDel");await shot(tag+"-dark");await dark(false);
+}
+// Назад настоящее
+await size(375,760,true);await load();await click(txtBtn("[data-go]","Дача"));await click(txtBtn("[data-go]","Тревожный"));await click(txtBtn("[data-item]","Консервы"));
+const hist=async()=>{const h=await C("Page.getNavigationHistory");return h.currentIndex};const i0=await hist();
+await key("Escape");const i1=await hist();ok("закрыла окно — лишней записи «Назад» нет",i1===i0-1,[i0,i1]);
+await click("#editPlace");await C("Runtime.evaluate",{expression:"history.back()",userGesture:true});await W(500);ok("Назад закрыл окно",await J(`!document.querySelector(".modal")&&location.hash.endsWith("4")`));
+await C("Runtime.evaluate",{expression:"history.back()",userGesture:true});await W(500);ok("ещё Назад — уровень выше",await J(`document.querySelector("h1").innerText==="Дача"`));
+await click("#addPlace");await type("Ящик");await click("#pSave");await W(600);ok("новое место открылось",await J(`document.querySelector("h1").innerText==="Ящик"`));
+await C("Runtime.evaluate",{expression:"history.back()",userGesture:true});await W(500);ok("Назад из нового места — Дача",await J(`document.querySelector("h1").innerText==="Дача"&&!document.querySelector(".modal")`));
+ok("нет ошибок JS",!errs.length,errs);
+console.log(`\n${fails?"КРАСНОЕ: "+fails+" не прошло":"Всё прошло"}. Снимки: ${sp}`);
+clearTimeout(stop);ws.close();ch.kill();srv.close();process.exit(fails?1:0);
+})().catch(e=>{console.log("FAIL проверки не запустились:",e);if(ch)ch.kill();process.exit(2)});
