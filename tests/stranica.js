@@ -118,6 +118,19 @@ await open("Консервы");$("#iDel").click();await askBtn("Удалить")
 $("#help").click();await W(100);const hh=$(".modal").offsetHeight;$$(".help details").forEach(d=>d.open=true);await W(50);
 ok("справка не растёт",$(".modal").offsetHeight===hh,[hh,$(".modal").offsetHeight]);$(".modal [data-close]").click();await W(600);
 $("#gear").click();await W(100);ok("📁 со словами",/Выбрать файл/.test($("#imp").innerText));$(".modal [data-close]").click();await W(600);ok("всё закрыто",!$(".modal")&&!history.state);
+// темы: ⚙ → кружки; тема сразу на экране, в памяти устройства и в аккаунте
+$("#gear").click();await W(100);const th=$$(".thm button"),bgc=()=>getComputedStyle(document.body).backgroundColor,bg0=bgc();
+ok("темы: 4 кружка, выбрана родная",th.length===4&&th[0].getAttribute("aria-pressed")==="true"&&$(".thm-name").innerText==="Кофейная",th.length);
+th[3].click();await W(50);
+ok("темы: ночь на экране",bgc()==="rgb(34, 26, 61)"&&th[3].getAttribute("aria-pressed")==="true"&&th[0].getAttribute("aria-pressed")==="false"&&$(".thm-name").innerText==="Фиолетовая ночь"&&$('meta[name="theme-color"]').content==="#4b3a8a",[bgc(),$(".thm-name").innerText]);
+ok("темы: в аккаунте и на устройстве",__user.user_metadata.gde_theme==="night"&&localStorage.getItem("theme:gde_theme")==="night",__user.user_metadata);
+window.__offline=true;th[1].click();await W(50);
+ok("темы: без связи — тема на экране и сообщение",bgc()==="rgb(244, 241, 234)"&&/Не удалось сохранить тему/.test(($(".toast")||{}).innerText),bgc());window.__offline=false;
+th[0].click();await W(50);
+ok("темы: родная вернулась",bgc()===bg0&&__user.user_metadata.gde_theme==="own"&&!document.documentElement.style.getPropertyValue("--bg")&&$('meta[name="theme-color"]').content==="#9a5b2a",bgc());
+Themes.fromUser({user_metadata:{gde_theme:"blue"}});ok("темы: выбранная на другом устройстве приходит из аккаунта",Themes.current()==="blue"&&localStorage.getItem("theme:gde_theme")==="blue"&&$(".thm-name").innerText==="Синяя");
+Themes.apply("own");localStorage.setItem("theme:gde_theme","own");__user.user_metadata={};
+$(".modal [data-close]").click();await W(600);
 // больше 1000 вещей: база отдаёт по 1000 за раз (заглушка режет так же), загрузка — порциями
 for(let i=0;i<2500;i++)__db.w_items.push({id:"10000000-0000-4000-8000-"+String(i).padStart(12,"0"),user_id:"u1",place_id:null,name:"Вещь "+i,qty:1,note:null,check_on:null});
 const total=__db.w_items.length;await nav("");back();await W(800);

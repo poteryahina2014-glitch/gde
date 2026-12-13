@@ -44,6 +44,18 @@ await size(1200,850,false);await load();
 const res=await J(fs.readFileSync(path.join(__dirname,"stranica.js"),"utf8"));
 if(!res){ok("проверки страницы вернули ответ",false,"пусто")}
 else for(const l of res.split("\n")){if(l.startsWith("FAIL"))fails++;console.log(l)}
+// темы: текст читается в каждой (4.5 — обычный текст, 3.5 — жирные пометки цветом акцента на его светлом фоне)
+const CON=`(()=>{const x=document.createElement("canvas").getContext("2d"),g=v=>{x.fillStyle="#000";x.fillStyle=getComputedStyle(document.documentElement).getPropertyValue("--"+v).trim();return x.fillStyle};
+const L=h=>{const c=[1,3,5].map(i=>parseInt(h.substr(i,2),16)/255).map(v=>v<=.03928?v/12.92:((v+.055)/1.055)**2.4);return .2126*c[0]+.7152*c[1]+.0722*c[2]};
+const R=(a,b)=>{const p=L(g(a)),q=L(g(b));return (Math.max(p,q)+.05)/(Math.min(p,q)+.05)};
+const P=[["ink","bg",4.5],["ink","surface",4.5],["muted","surface",4.5],["muted","bg",4.5],["accent","bg",4.5],["accent","surface",4.5],["accent-ink","accent",4.5],["warn-ink","warn-bg",4.5],["ok","ok-bg",4.5],["danger","danger-bg",4.5],["danger","surface",4.5],["accent","accent-soft",3.5]];
+return P.filter(([a,b,m])=>R(a,b)<m).map(([a,b])=>a+"/"+b+" "+R(a,b).toFixed(2))})()`;
+for(const [k,dk] of [["own",false],["own",true],["sage",false],["blue",false],["night",false]]){
+  await dark(dk);await load();await J(`Themes.apply("${k}")`);const bad=await J(CON);ok(`тема ${k}${dk?" (ночью)":""}: текст читается`,bad&&!bad.length,bad);
+}
+await dark(false);await J(`localStorage.setItem("theme:gde_theme","night")`);await load();
+ok("тема держится после перезагрузки",await J(`Themes.current()==="night"&&getComputedStyle(document.body).backgroundColor==="rgb(34, 26, 61)"`));
+await size(375,760,true);await load();await click("#gear");await shot("m-theme-night");await J(`localStorage.setItem("theme:gde_theme","own")`);await size(1200,850,false);
 for(const [w,h,m,tag] of [[375,760,true,"m"],[1200,850,false,"d"]]){
   await size(w,h,m);await dark(false);console.log("== "+w);
   await load(P(3));
