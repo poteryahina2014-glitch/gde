@@ -129,6 +129,9 @@ ok("темы: без связи — тема на экране и сообщен
 th[0].click();await W(50);
 ok("темы: родная вернулась",bgc()===bg0&&__user.user_metadata.gde_theme==="own"&&!document.documentElement.style.getPropertyValue("--bg")&&$('meta[name="theme-color"]').content==="#9a5b2a",bgc());
 Themes.fromUser({user_metadata:{gde_theme:"blue"}});ok("темы: выбранная на другом устройстве приходит из аккаунта",Themes.current()==="blue"&&localStorage.getItem("theme:gde_theme")==="blue"&&$(".thm-name").innerText==="Синяя");
+const O=["Кофейная","linear-gradient(135deg,#9a5b2a 50%,#2a1d12 50%)"],cv=v=>document.documentElement.style.getPropertyValue("--"+v);
+Themes.init({key:"gde_theme",own:O,alias:{need:"warn","need-bg":"warn-bg"}});Themes.apply("blue");const al1=[cv("need"),cv("need-bg")];Themes.apply("own");
+ok("темы: свои имена цветов другого приложения (alias)",al1.join()==="#d9822b,#fde9d9"&&!cv("need")&&!cv("bg"),al1);Themes.init({key:"gde_theme",own:O});
 Themes.apply("own");localStorage.setItem("theme:gde_theme","own");__user.user_metadata={};
 $(".modal [data-close]").click();await W(600);
 // больше 1000 вещей: база отдаёт по 1000 за раз (заглушка режет так же), загрузка — порциями
