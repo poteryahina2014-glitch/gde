@@ -87,6 +87,16 @@ for(const [w,h,m,tag] of [[375,760,true,"m"],[1200,850,false,"d"]]){
   await load(P(1));await J(`document.querySelector("#editPlace")`);
   await dark(true);await load(P(1));await click("#editPlace");await click("#pDel");await shot(tag+"-dark");await dark(false);
 }
+// вид на компьютере: колонка слева вместо вкладок, на телефоне её нет
+await size(1280,800,false);await load();
+ok("ПК: колонка слева видна, вкладки в шапке скрыты",await J(`getComputedStyle(document.querySelector("#side")).display!=="none"&&getComputedStyle(document.querySelector(".tabs")).display==="none"`));
+ok("ПК: основная часть шире телефонной",await J(`document.querySelector("#main").getBoundingClientRect().width>800`),await J(`document.querySelector("#main").getBoundingClientRect().width`));
+await click(txtBtn("#side .si","Проверка"));ok("ПК: «Проверка» из колонки",await J(`location.hash==="#t=check"&&!!document.querySelector(".kits")`));
+await click(txtBtn("#side .pl","Квартира"));ok("ПК: место из колонки",await J(`document.querySelector("h1").innerText==="Квартира в городе"&&document.querySelector("#side .pl[aria-pressed=true]").innerText.includes("Квартира")`));
+await click(txtBtn("[data-go]","Шкаф"));ok("ПК: вглубь — в колонке подсвечено верхнее место",await J(`document.querySelector("#side .pl[aria-pressed=true]").innerText.includes("Квартира")`));
+ok("ПК: ничего не вылезает вбок",await J(`document.documentElement.scrollWidth<=innerWidth`));
+await shot("d-pc-places");await load("t=check");await shot("d-pc-check");
+await size(375,760,true);await load();ok("телефон: колонки нет, вкладки есть",await J(`getComputedStyle(document.querySelector("#side")).display==="none"&&getComputedStyle(document.querySelector(".tabs")).display!=="none"`));
 // Назад настоящее
 await size(375,760,true);await load();await click(txtBtn("[data-go]","Дача"));await click(txtBtn("[data-go]","Тревожный"));await click(txtBtn("[data-item]","Консервы"));
 const hist=async()=>{const h=await C("Page.getNavigationHistory");return h.currentIndex};const i0=await hist();

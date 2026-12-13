@@ -115,7 +115,7 @@ window.addEventListener("online",()=>{if(user)load(true)});
 
 /* ---------- sign-in: the same account as in «Задачи» and Корзинка ---------- */
 function renderLogin(msg="",err=false){
-  $("#top").hidden=true;
+  $("#top").hidden=true;if($("#side"))$("#side").innerHTML="";
   main.innerHTML=`<form class="acard" id="login">
     <h2>📦 Где что лежит</h2>
     <p class="meta" style="text-align:center;margin:0">Вход тот же, что в «Задачах» и Корзинке.</p>
@@ -234,6 +234,7 @@ function render(){
   const pr=problems(),du=dueCount();
   $("#cntCheck").classList.toggle("off",!pr);$("#cntCheck").textContent=pr;
   $("#cntDates").classList.toggle("off",!du);$("#cntDates").textContent=du;
+  renderSide(pr,du);
   if(query.trim())return renderSearch();
   if(tab==="check")return renderCheck();
   if(tab==="dates")return renderDates();
@@ -242,6 +243,17 @@ function render(){
   renderPlaces();
   // экран перерисован (пришло изменение с другого устройства) — курсор на прежнем месте
   const now=$("#quickName");if(at&&now&&now.dataset.place===at.p){now.focus({preventScroll:true});now.setSelectionRange(at.s,at.e)}
+}
+// колонка слева на компьютере (эскиз «Вид на компьютере» 13.12.2026): разделы и верхние места; на телефоне скрыта стилем
+function renderSide(pr,du){
+  const top=!query&&tab==="places"&&cur?(cur==="none"?"none":(chain(cur)[0]||{}).id):null,loose=itemsIn("none").length;
+  const tb=(t,ic,name,n)=>`<button class="si" data-side-tab="${t}" aria-pressed="${tab===t&&!query}">${ic} ${name}${n?`<span class="cnt">${n}</span>`:""}</button>`;
+  const pl=(id,ic,name,n)=>`<button class="pl" data-side-go="${id}" aria-pressed="${top===id}"><span class="pi">${esc(ic)}</span><span class="pn">${esc(name)}</span><span class="n">${n}</span></button>`;
+  const side=$("#side");if(!side)return;   // старая index.html из кэша — без колонки
+  side.innerHTML=tb("places","📦","Места")+tb("check","✓","Проверка",pr)+tb("dates","📅","Сроки",du)+
+    `<div class="lbl">Места</div>`+kids("").map(p=>pl(p.id,p.emoji||"📦",p.name,countIn(p.id))).join("")+(loose?pl("none","❔","Без места",loose):"");
+  side.querySelectorAll("[data-side-tab]").forEach(b=>b.onclick=()=>go(b.dataset.sideTab,""));
+  side.querySelectorAll("[data-side-go]").forEach(b=>b.onclick=()=>go("places",b.dataset.sideGo));
 }
 // недописанное в «Добавить вещь сюда» — по местам, переживает уход с экрана и перезапуск
 const drafts=ls.get("drafts",{});
@@ -289,13 +301,13 @@ function renderPlaces(){
   if(cur!=="none"){
     const loose=itemsIn("none").length;
     h+=`<section class="sec"><h2>${cur?"Внутри":"Места"} ${subs.length?`<span class="n">${subs.length}</span>`:""}</h2>`;
-    if(subs.length||(!cur&&loose))h+=`<div class="list">${subs.map(placeRow).join("")}${!cur&&loose?`<button class="row" data-go="none"><span class="ic">❔</span><span class="tx"><span class="nm">Без места</span><span class="meta">${plural(loose,"вещь","вещи","вещей")}</span></span>${chevron}</button>`:""}</div>`;
+    if(subs.length||(!cur&&loose))h+=`<div class="list plist">${subs.map(placeRow).join("")}${!cur&&loose?`<button class="row" data-go="none"><span class="ic">❔</span><span class="tx"><span class="nm">Без места</span><span class="meta">${plural(loose,"вещь","вещи","вещей")}</span></span>${chevron}</button>`:""}</div>`;
     else if(!cur)h+=`<div class="empty"><b>Пока пусто</b></div>`;
     h+=`<div class="btns"><button class="btn" id="addPlace">+ ${cur?"Место внутри":"Место"}</button></div></section>`;
   }
   if(cur){
     h+=`<section class="sec"><h2>Вещи ${its.length?`<span class="n">${its.length}</span>`:""}</h2>`;
-    if(its.length)h+=`<div class="list">${its.map(i=>itemRow(i)).join("")}</div>`;
+    if(its.length)h+=`<div class="list ilist">${its.map(i=>itemRow(i)).join("")}</div>`;
     if(p)h+=`<form class="add" id="quick"><input id="quickName" placeholder="Добавить вещь сюда…" autocomplete="off" enterkeyhint="done" data-place="${cur}" value="${esc(drafts[cur]||"")}"><button class="btn pri" type="submit" aria-label="Добавить">＋</button></form>`;
     else if(!its.length)h+=`<div class="empty">Здесь ничего нет.</div>`;
     h+=`</section>`;
@@ -348,12 +360,14 @@ function renderCheck(){
     const pr=problems();
     h+=pr?`<div class="summary bad">⚠ Есть что поправить: ${pr}</div>`:`<div class="summary ok">✓ Во всех тревожных сумках всё на месте</div>`;
     const sh=shortages();
-    if(sh.length)h+=`<section class="sec" id="short"><h2>Не хватает всего <span class="n">${sh.reduce((s,e)=>s+e.total,0)}</span></h2><div class="list">${sh.map(e=>
+    h+=`<div class="chk2">`;
+    if(sh.length)h+=`<section class="sec" id="short"><h2>Не хватает всего <span class="n">${sh.reduce((s,e)=>s+e.total,0)}</span><button class="gear copy" id="copyShort" aria-label="Скопировать список">📋</button></h2><div class="list">${sh.map(e=>
       `<div class="row"><span class="tx"><span class="nm">${esc(e.rule.name)}</span><span class="meta">${esc(e.where)}</span></span><span class="qn">${e.total}</span></div>`).join("")}</div></section>`;
   }
   h+=`<section class="sec"><h2>Тревожные сумки ${ks.length?`<span class="n">${ks.length}</span>`:""}</h2>`;
   if(!ks.length)h+=`<div class="empty"><b>Тревожных сумок пока нет</b></div>`;
   else if(!rs.length)h+=`<div class="hint">Правил пока нет</div>`;
+  h+=`<div class="kits">`;
   for(const k of ks){
     const cs=checkKit(k.id);
     h+=`<div class="kit"><button class="kh" data-go="${k.id}"><span class="tx"><span class="nm">${esc(k.emoji||"🧳")} ${esc(k.name)}</span><span class="meta">${esc(k.parentId&&exists(k.parentId)?pathText(k.parentId):"")}</span></span>${chevron}</button>`;
@@ -364,18 +378,23 @@ function renderCheck(){
     }).join("");
     h+=`</div>`;
   }
-  h+=`</section><section class="sec"><h2>Что должно быть в каждой ${rs.length?`<span class="n">${rs.length}</span>`:""}</h2>`;
+  h+=`</div></section>${ks.length&&rs.length?"</div>":""}<section class="sec"><h2>Что должно быть в каждой ${rs.length?`<span class="n">${rs.length}</span>`:""}</h2>`;
   if(rs.length)h+=`<div class="list">${rs.map(r=>`<button class="row" data-rule="${r.id}"><span class="tx"><span class="nm">${esc(r.name)}</span><span class="meta">узнаю по словам: ${esc((r.words||[]).join(", ")||"—")}</span></span><span class="qn">нужно ${r.need}</span></button>`).join("")}</div>`;
   h+=`<div class="btns"><button class="btn" id="addRule">+ Правило</button></div></section>`;
   main.innerHTML=h;wire();
   main.querySelectorAll("[data-rule]").forEach(b=>b.onclick=()=>ruleModal(b.dataset.rule));
   $("#addRule").onclick=()=>ruleModal(null);
+  const cp=$("#copyShort");
+  if(cp)cp.onclick=()=>{
+    const text=shortages().map(e=>`${e.rule.name} — ${e.total}`).join("\n");
+    (navigator.clipboard?navigator.clipboard.writeText(text):Promise.reject()).then(()=>toast("Список скопирован"),()=>toast("Не удалось скопировать"));
+  };
 }
 
 function renderDates(){
   const its=dated();
   let h=``;
-  h+=its.length?`<div class="list">${its.map(i=>itemRow(i,true)).join("")}</div>`:`<div class="empty"><b>Сроков пока нет</b></div>`;
+  h+=its.length?`<div class="list ilist">${its.map(i=>itemRow(i,true)).join("")}</div>`:`<div class="empty"><b>Сроков пока нет</b></div>`;
   main.innerHTML=h;wire();
 }
 
@@ -383,11 +402,11 @@ function renderDates(){
 let onClose=null;
 /* ---------- справка: все пояснения — здесь, а не на экране ---------- */
 const HELP=[
-  ["Места и вещи","Места вкладываются друг в друга: дача → шкаф → сумка. «Где находится» пусто — место верхнего уровня (дача, квартира); в списке сначала само место, потом путь к нему. Перевезла сумку в квартиру — выбери ей новое место, всё внутри переедет вместе с ней. Переложила вещь — выбери у неё новое место. Быстро добавить вещь — строка «Добавить вещь сюда…», можно «Мышка ×2» или «Мышка 2 шт»; недописанное в ней остаётся, пока не добавишь или не сотрёшь. Количество 0 — вещь в списке есть, но самой её сейчас нет: в проверке сумок она не считается. Больше 999 999 не вписать. Второе место с тем же названием рядом — приложение переспросит."],
+  ["Места и вещи","Места вкладываются друг в друга: дача → шкаф → сумка. «Где находится» пусто — место верхнего уровня (дача, квартира); в списке сначала само место, потом путь к нему. Перевезла сумку в квартиру — выбери ей новое место, всё внутри переедет вместе с ней. Переложила вещь — выбери у неё новое место. Быстро добавить вещь — строка «Добавить вещь сюда…», можно «Мышка ×2» или «Мышка 2 шт»; недописанное в ней остаётся, пока не добавишь или не сотрёшь. Количество 0 — вещь в списке есть, но самой её сейчас нет: в проверке сумок она не считается. Больше 999 999 не вписать. Второе место с тем же названием рядом — приложение переспросит. На компьютере разделы и верхние места — в колонке слева, места внутри — карточками, вещи — в две колонки."],
   ["Удаление","🗑 всегда спрашивает отдельным окном. Удаляешь место внутри другого — всё, что в нём, переедет в то, другое. Удаляешь место верхнего уровня — места внутри сами станут верхними, а вещи попадут в «Без места» (там вещи, у которых место не указано или удалено)."],
   ["Сохранение и связь","Enter в окне сохраняет. Закрываешь окно с набранным — приложение спросит: «Не сохранять», «Остаться» или «Сохранить»; «Назад» на телефоне закрывает окно. Нет интернета — загруженное остаётся на экране, посмотреть можно, но правки не сохранятся: на экране вернётся прежнее, а окно с набранным откроется снова."],
   ["Поиск","Строка поиска вверху находит вещи и места — по названию и по заметке. Слов может быть несколько, в любом порядке и не целиком: «телефон зарядк» найдёт «Зарядка для телефона». Найденное подсвечено."],
-  ["Тревожные сумки","Открой сумку → ✎ → галочка «Тревожная сумка». На вкладке «Проверка» добавь правила — что обязательно должно быть, например «Зарядка для телефона», нужно 1. Правило — одно на все тревожные сумки. «Узнавать по словам в названии вещи»: можно начало слова («зарядк» найдёт и «зарядка», и «зарядку»); через пробел — нужны все слова сразу, в любом порядке («провод hdmi»), через запятую — подойдёт любой вариант («usb-c, type-c»). У нового правила слова подставляются из названия сами — все, кроме «для», «от» и похожих; лишнее сотри. Первый щелчок в поле выделяет подставленное целиком: начнёшь печатать — оно заменится, щёлкни ещё раз — допишешь к нему. «Сейчас подходят» показывает, какие вещи найдутся. ✓ — сколько нужно, ✕ — не хватает, ! — лишнее: больше нормы, надо переложить. Сумка внутри сумки проверяется отдельно. «Не хватает всего» наверху — то же самое одним списком на все сумки: сколько штук докупить всего и в какие сумки."],
+  ["Тревожные сумки","Открой сумку → ✎ → галочка «Тревожная сумка». На вкладке «Проверка» добавь правила — что обязательно должно быть, например «Зарядка для телефона», нужно 1. Правило — одно на все тревожные сумки. «Узнавать по словам в названии вещи»: можно начало слова («зарядк» найдёт и «зарядка», и «зарядку»); через пробел — нужны все слова сразу, в любом порядке («провод hdmi»), через запятую — подойдёт любой вариант («usb-c, type-c»). У нового правила слова подставляются из названия сами — все, кроме «для», «от» и похожих; лишнее сотри. Первый щелчок в поле выделяет подставленное целиком: начнёшь печатать — оно заменится, щёлкни ещё раз — допишешь к нему. «Сейчас подходят» показывает, какие вещи найдутся. ✓ — сколько нужно, ✕ — не хватает, ! — лишнее: больше нормы, надо переложить. Сумка внутри сумки проверяется отдельно. «Не хватает всего» наверху — то же самое одним списком на все сумки: сколько штук докупить всего и в какие сумки; 📋 копирует его текстом («Батарейка — 7»)."],
   ["Числа на вкладках","У «Проверки» — сколько всего поправить в тревожных сумках: и нехватка, и лишнее. У «Сроков» — у скольких вещей срок сегодня или уже истёк. На «Сроках» красное — истёк или сегодня, жёлтое — осталось 30 дней и меньше, серое — дальше."],
   ["Сроки","Поставь у вещи (корм, продукты, лекарства) дату «Годен до» — в «Задачах» сама появится памятка «Заменить: …» (доска 📌 → «Памятки»), в этот день она встанет в «Пора». Заменила — отметь ✓ там и впиши новый срок, он появится и здесь; без нового срока дата у вещи снимется. Поменяешь дату здесь — памятка переедет; снимешь дату или удалишь вещь — памятка уйдёт. Удалишь памятку — дата здесь снимется, вещь останется. Загрузка «заменить всё» стирает историю замен."],
   ["Загрузка из файла","Надиктуй Claude, что где лежит (места, вещи, правила), — он подготовит файл, а ты загрузишь его через ⚙ → «Загрузить из файла». Места с тем же путём не задвоятся, а вещи с тем же названием в том же месте пропустятся. Аккаунт тот же, что в «Задачах»."],

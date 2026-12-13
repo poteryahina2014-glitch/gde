@@ -23,6 +23,8 @@ await nav("t=check");let sh=($("#short")||{}).innerText||"";
 ok("общий список — что и где",/Не хватает всего\s*1/.test(sh)&&/Зарядка для телефона\s*Синяя сумка\s*1/.test(sh),sh);
 const r0=__db.w_rules.length;__db.w_rules.push({id:id(202),user_id:"u1",name:"Фонарик",words:["фонар"],need:2,ord:1});back();await W(200);sh=($("#short")||{}).innerText||"";
 ok("общий список — во всех сумках, больше — выше",/Фонарик\s*во всех сумках, по 2\s*6[\s\S]*Зарядка/.test(sh),sh);
+let copied=null;Object.defineProperty(navigator,"clipboard",{value:{writeText:t=>{copied=t;return Promise.resolve()}},configurable:true});
+$("#copyShort").click();await W(50);ok("📋 копирует список",copied==="Фонарик — 6\nЗарядка для телефона — 1"&&/скопирован/.test($(".toast").innerText),copied);
 __db.w_rules.length=r0;back();await W(200);await nav("");
 // пусто у места
 await nav("p="+id(2));ok("место с вложенной пустой сумкой",/Шкаф в коридоре[\s\S]*пусто · 1 место внутри/.test(txt()),txt());

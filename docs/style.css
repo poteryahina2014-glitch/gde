@@ -174,3 +174,45 @@ mark{background:var(--warn-bg);color:inherit;border-radius:3px;padding:0 1px}
 .cnt{min-width:26px}
 .cnt.off{visibility:hidden}
 .kitmark{margin-top:3px;display:flex}
+
+/* Общий список: кнопка 📋 в заголовке */
+.sec h2 .copy{margin-left:auto;font-size:16px;padding:2px 6px}
+.kits{display:flex;flex-direction:column;gap:8px}
+.chk2{display:flex;flex-direction:column;gap:16px}
+
+/* Колонка слева — только на компьютере */
+.side{display:none}
+@media (min-width:900px){
+  /* шапка в одну строку: название (ширина колонки), поиск, ? ⚙; вкладки уходят в колонку */
+  header{display:flex;align-items:center;gap:24px;padding:10px max(28px,calc(50% - 562px))}
+  header .wrap{display:contents}
+  header .brand{width:240px;flex:none;margin-right:0}
+  header .tabs{display:none}
+  header .search{order:2;flex:0 1 520px}
+  header #help{order:3;margin-left:auto}
+  header #gear{order:4}
+  .layout{max-width:1180px;margin:0 auto;padding:0 28px;display:grid;grid-template-columns:240px minmax(0,1fr);gap:24px;align-items:start}
+  .layout>main{max-width:none;padding-inline:0;margin:0;min-width:0}
+  .side{display:flex;flex-direction:column;gap:2px;position:sticky;top:64px;padding:14px 0 24px;max-height:calc(100vh - 64px);overflow:auto}
+  .side button{border:0;background:none;text-align:left;display:flex;align-items:center;gap:8px;width:100%;border-radius:10px}
+  .side .si{padding:8px 12px;font-weight:600}
+  .side .si .cnt{margin-left:auto}
+  .side .si[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
+  .side .si[aria-pressed="true"] .cnt{background:rgba(255,255,255,.25);color:inherit}
+  .side .lbl{font-size:12px;color:var(--muted);padding:12px 12px 4px;margin-top:8px;border-top:1px solid var(--line)}
+  .side .pl{padding:6px 12px;font-size:14px}
+  .side .pl .pn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .side .pl .n{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+  .side .pl[aria-pressed="true"]{background:var(--accent-soft);font-weight:600}
+  .side button:hover:not([aria-pressed="true"]){background:var(--surface-2)}
+  /* места — карточками, вещи и сроки — в две колонки */
+  .plist{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px;background:none;border:0;border-radius:0;overflow:visible}
+  .plist .row{flex-direction:column;align-items:flex-start;gap:6px;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);padding:10px 12px}
+  .plist .row:first-child{border-top:1px solid var(--line)}
+  .plist .row .chev{display:none}
+  .ilist{columns:2;column-gap:0;column-rule:1px solid var(--line)}
+  .ilist .row{break-inside:avoid}
+  /* проверка: общий список слева, сумки — в две колонки */
+  .chk2{display:grid;grid-template-columns:320px minmax(0,1fr);gap:20px;align-items:start}
+  .kits{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
+}
