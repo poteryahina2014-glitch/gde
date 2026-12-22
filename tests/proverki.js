@@ -1,7 +1,7 @@
 // Проверки «Где что лежит» — перед каждой выкладкой (красное — не выкладывать).
 // Невидимый Chrome (или Edge) открывает docs/test-mock.html — настоящая страница с поддельной базой в памяти, без входа.
 // Сначала stranica.js (проверки внутри страницы), потом настоящие щелчки и клавиши через DevTools — на телефоне 375 и ПК 1200.
-// Запуск:  node tests/proverki.js        Ответ: 0 — всё прошло, 1 — есть FAIL, 2 — не запустилось или не уложилось в 4 минуты.
+// Запуск:  node tests/proverki.js        Ответ: 0 — всё прошло, 1 — есть FAIL, 2 — не запустилось или не уложилось в 6 минут.
 // Снимки экрана — во временной папке, путь — в конце вывода.
 const http=require("http"),fs=require("fs"),path=require("path"),os=require("os"),{spawn}=require("child_process");
 const docs=path.join(__dirname,"..","docs"),sp=fs.mkdtempSync(path.join(os.tmpdir(),"gde-proverki-"));
@@ -10,7 +10,7 @@ if(!fs.existsSync(path.join(docs,"test-mock.html"))){console.log("Нет docs/te
 const BR=["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe","C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"].find(f=>fs.existsSync(f));
 if(!BR){console.log("Нет ни Chrome, ни Edge");process.exit(2)}
 let ch=null;
-const stop=setTimeout(()=>{console.log("FAIL не уложилось в 4 минуты");if(ch)ch.kill();process.exit(2)},240000);
+const stop=setTimeout(()=>{console.log("FAIL не уложилось в 6 минут");if(ch)ch.kill();process.exit(2)},360000);
 const T={".html":"text/html",".js":"text/javascript",".css":"text/css",".json":"application/json",".png":"image/png"};
 const srv=http.createServer((q,r)=>{const f=path.join(docs,decodeURIComponent(q.url.split("?")[0]));fs.readFile(f,(e,d)=>{if(e){r.writeHead(404);r.end();return}r.writeHead(200,{"Content-Type":T[path.extname(f)]||"text/plain","Cache-Control":"no-store"});r.end(d)})});
 const W=ms=>new Promise(r=>setTimeout(r,ms));
@@ -39,6 +39,70 @@ const txtBtn=(root,t)=>`([...document.querySelectorAll(${JSON.stringify(root)})]
 const load=async h=>{await C("Page.navigate",{url:"about:blank"});await W(200);await C("Page.navigate",{url:`http://127.0.0.1:${port}/test-mock.html#${h||""}`});await W(1300)};
 const has=n=>J(`__db.w_items.some(i=>i.name===${JSON.stringify(n)})`);
 const P=k=>"p=00000000-0000-4000-8000-"+String(k).padStart(12,"0");
+// без интернета: закрыть и открыть, потерянный ответ, спор двух устройств
+async function bezSeti(){
+  console.log("== без интернета");
+  const net=async on=>{await J(`__offline=${!on};dispatchEvent(new Event("${on?"online":"offline"}"))`);await W(700)};
+  const reopen=async()=>{await J(`NET.login=false;mockKeep()`);await C("Page.reload");await W(1300)};   // вход истёк
+  const chip=()=>J(`(document.querySelector("#net-chip")||{}).textContent||""`),txt=()=>J(`document.querySelector("#main").innerText`);
+  const put=async n=>{await click("#quickName");await type(n);await key("Enter")};
+  const rows=n=>J(`__db.w_items.filter(i=>i.name===${JSON.stringify(n)})`);
+  const move=async(n,to)=>{await click(txtBtn("[data-item]",n));await J(`document.querySelector("#iPlace").value="${to}"`);await click("#iSave")};
+  const I=k=>"00000000-0000-4000-8000-"+String(k).padStart(12,"0");
+  await size(375,760,true);await load(P(3));await net(false);
+  await put("Фонарик ×2");await move("Мышка",I(5));await click(txtBtn("[data-item]","HDMI"));await J(`document.querySelector("#iDate").value="2027-03-01"`);await click("#iSave");
+  await click("#editPlace");await J(`document.querySelector("#pName").value="Сумка без связи"`);await click("#pSave");
+  ok("без связи: добавила, переложила, срок, переименовала место",/отправлю позже: 4/.test(await chip())&&/Фонарик/.test(await txt())&&!/Мышка/.test(await txt()),[await chip(),await txt()]);
+  await reopen();
+  ok("закрыла и открыла (вход истёк): не выкинуло, всё на месте",await J(`!document.querySelector("#login")&&document.querySelector("h1").innerText==="Сумка без связи"`)&&/Фонарик[\s\S]*×2/.test(await txt())&&/01.03.2027/.test(await txt())&&/отправлю позже: 4/.test(await chip()),[await txt(),await chip()]);
+  await move("Фонарик",I(4));ok("правка ещё не отправленной",/отправлю позже: 5/.test(await chip())&&!/Фонарик/.test(await txt()),await chip());
+  await J(`NET.lose=1;__offline=false`);await J(`OFF.sync()`);ok("ответ потерялся — вещь в базе, но ещё «нет связи»",(await rows("Фонарик")).length===1&&/отправлю позже: 5/.test(await chip()),await chip());
+  await net(true);let f=await rows("Фонарик");
+  ok("отправлено снова — вещь одна, на новом месте",f.length===1&&f[0].qty===2&&f[0].place_id===I(4)&&!await chip(),[f,await chip()]);
+  ok("остальное тоже в базе",await J(`__db.w_items.find(i=>i.name==="Мышка запасная").place_id==="${I(5)}"&&__db.w_items.find(i=>i.name==="Провод HDMI").check_on==="2027-03-01"&&__db.w_places.find(p=>p.id==="${I(3)}").name==="Сумка без связи"`));
+  // потерянный ответ при связи; две отправки сразу
+  await load(P(3));await J(`NET.lose=1`);await put("Свеча");ok("ответ потерялся при связи — вещь на экране",/Свеча/.test(await txt())&&/отправлю позже: 1/.test(await chip()),await chip());
+  await J(`Promise.all([OFF.wake(),OFF.sync(),OFF.wake()])`);await W(500);ok("в базе одна",(await rows("Свеча")).length===1&&!await chip());
+  // добавила и удалила без связи; новое место с вещью внутри
+  await net(false);await put("Лишняя");await click(txtBtn("[data-item]","Лишняя"));await click("#iDel");await W(600);await click(txtBtn(".ask .btn","Удалить"));
+  await click("#addPlace");await type("Карман");await click("#pSave");await W(400);await put("Ключ");
+  await net(true);ok("добавленная и удалённая без связи не осталась",(await rows("Лишняя")).length===0);
+  ok("новое место и вещь в нём",await J(`(()=>{const p=__db.w_places.filter(p=>p.name==="Карман"),i=__db.w_items.filter(i=>i.name==="Ключ");return p.length===1&&i.length===1&&i[0].place_id===p[0].id&&p[0].parent_id==="${I(3)}"})()`));
+  // спор: пока телефон без связи, то же меняли на ПК
+  await load(P(4));await net(false);
+  for(const [n,v] of [["Консервы","тут"],["Вода","тут"]]){await click(txtBtn("[data-item]",n));await J(`document.querySelector("#iNote").value="${v}"`);await click("#iSave")}
+  await click(txtBtn("[data-item]","Зарядка"));await J(`document.querySelector("#iQty").value="9"`);await click("#iSave");
+  await J(`(()=>{const f=n=>__db.w_items.find(i=>i.id===n),later=new Date(Date.now()+6e4).toISOString(),before=new Date(Date.now()-36e5).toISOString();
+    Object.assign(f("${I(105)}"),{note:"с ПК",updated_at:later});Object.assign(f("${I(106)}"),{note:"с ПК",updated_at:before});Object.assign(f("${I(104)}"),{note:"новая с ПК",updated_at:before});})()`);
+  await net(true);const g=await J(`Object.fromEntries(__db.w_items.map(i=>[i.id,i]))`);
+  ok("спор: новее на ПК — остаётся ПК",g[I(105)].note==="с ПК",g[I(105)]);ok("спор: новее здесь — остаётся здешнее",g[I(106)].note==="тут",g[I(106)]);
+  ok("спор: разные поля — целы обе правки",g[I(104)].qty===9&&g[I(104)].note==="новая с ПК",g[I(104)]);
+  ok("после спора на экране то же, что в базе",/с ПК/.test(await txt())&&/новая с ПК/.test(await txt()),await txt());
+  // удалили там и тут
+  await load(P(4));await net(false);await click(txtBtn("[data-item]","Консервы"));await click("#iDel");await W(600);await click(txtBtn(".ask .btn","Удалить"));
+  await click(txtBtn("[data-item]","Вода"));await J(`document.querySelector("#iQty").value="7"`);await click("#iSave");await put("В исчезнувшее");
+  await J(`(()=>{Object.assign(__db.w_items.find(i=>i.id==="${I(105)}"),{note:"нужны",updated_at:new Date(Date.now()+6e4).toISOString()});__db.w_items=__db.w_items.filter(i=>i.id!=="${I(106)}");__db.w_places=__db.w_places.filter(p=>p.id!=="${I(4)}")})()`);
+  await net(true);ok("удалила здесь, потом правили на ПК — вещь осталась",(await rows("Консервы")).length===1);ok("удалённая на ПК не вернулась",(await rows("Вода 0,5 л")).length===0);
+  const lost=await rows("В исчезнувшее");ok("место удалили на ПК — вещь не пропала, она «Без места»",lost.length===1&&lost[0].place_id===null,lost);
+  // места вложили друг в друга с двух устройств
+  await J(`(()=>{const p=i=>__db.w_places.find(x=>x.id===i);p("${I(6)}").parent_id="${I(7)}";document.dispatchEvent(new Event("visibilitychange"));location.hash=""})()`);await W(500);
+  ok("кольцо из мест не прячет их",/Шкаф в коридоре|Синяя сумка/.test(await txt()),await txt());
+  // изменения с другого устройства приходят, пока есть неотправленное
+  await load(P(3));await net(false);await click(txtBtn("[data-item]","HDMI"));await J(`document.querySelector("#iNote").value="моё"`);await click("#iSave");
+  await J(`__live.w_items({eventType:"UPDATE",new:{...__db.w_items.find(i=>i.id==="${I(102)}"),qty:5}})`);await W(200);ok("чужое изменение не затирает неотправленное",/моё/.test(await txt()),await txt());
+  // честные отказы
+  await click("#gear");await click("#out");ok("выйти без связи нельзя — сказано",/выйти можно только с интернетом/.test(await J(`document.querySelector(".toast").innerText`)));await key("Escape");
+  await J(`(()=>{const d=new DataTransfer();d.items.add(new File(['{"items":[{"name":"Из файла"}]}'],"a.json"));const f=document.querySelector("#import-file");f.files=d.files;f.dispatchEvent(new Event("change"))})()`);await W(500);
+  ok("файл без связи не грузится — сказано",/только с интернетом/.test(await J(`document.querySelector(".toast").innerText`))&&!/Из файла/.test(await txt()));
+  // база отказала отложенной записи — она не пропадает
+  await put("Упрямая");await J(`(async()=>{const r=await OFF.overlay();NET.refuse=r.w_items.find(i=>i.name==="Упрямая").id})()`);await net(true);
+  ok("отказ базы — пометка, вещь на экране",/Не отправлено: 1/.test(await chip())&&/Упрямая/.test(await txt()),await chip());
+  await J(`NET.refuse=null`);await click("#net-chip");await W(500);ok("нажала на пометку — ушло",!await chip()&&(await rows("Упрямая")).length===1,await chip());
+  // первый раз без связи
+  await J(`new Promise(r=>{const d=indexedDB.open("gde-offline");d.onsuccess=()=>{const t=d.result.transaction(["q","snap"],"readwrite");t.objectStore("q").clear();t.objectStore("snap").clear();t.oncomplete=()=>{d.result.close();r()}}})`);
+  await J(`__offline=true`);await reopen();ok("первый раз без связи — честно",/Первый раз нужен интернет/.test(await txt()),await txt());
+  await J(`localStorage.removeItem("sb-mock-auth-token")`);
+}
 // проверки внутри страницы
 await size(1200,850,false);await load();
 const res=await J(fs.readFileSync(path.join(__dirname,"stranica.js"),"utf8"));
@@ -95,7 +159,8 @@ for(const [w,h,m,tag] of [[375,760,true,"m"],[1200,850,false,"d"]]){
   await click("#help");const hh=await J(`document.querySelector(".modal").offsetHeight`);await shot(tag+"-help0");await J(`document.querySelectorAll(".help details").forEach(d=>d.open=true)`);ok("справка не растёт",hh===await J(`document.querySelector(".modal").offsetHeight`));await shot(tag+"-help1");await key("Escape");
   await load(P(4));await shot(tag+"-kit");
   await click("#q");await type("телефон зарядк");await shot(tag+"-search");
-  await load();await J(`__offline=true;document.dispatchEvent(new Event("visibilitychange"))`);await W(300);await shot(tag+"-offline");
+  await load(P(3));await J(`__offline=true;dispatchEvent(new Event("offline"))`);await W(300);await shot(tag+"-offline");
+  ok("пометка «Нет связи» в экране и не шире его",await J(`(()=>{const r=document.querySelector("#net-chip").getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight&&document.documentElement.scrollWidth<=innerWidth})()`));
   await load(P(1));await J(`document.querySelector("#editPlace")`);
   await dark(true);await load(P(1));await click("#editPlace");await click("#pDel");await shot(tag+"-dark");await dark(false);
 }
@@ -117,6 +182,7 @@ await click("#editPlace");await C("Runtime.evaluate",{expression:"history.back()
 await C("Runtime.evaluate",{expression:"history.back()",userGesture:true});await W(500);ok("ещё Назад — уровень выше",await J(`document.querySelector("h1").innerText==="Дача"`));
 await click("#addPlace");await type("Ящик");await click("#pSave");await W(600);ok("новое место открылось",await J(`document.querySelector("h1").innerText==="Ящик"`));
 await C("Runtime.evaluate",{expression:"history.back()",userGesture:true});await W(500);ok("Назад из нового места — Дача",await J(`document.querySelector("h1").innerText==="Дача"&&!document.querySelector(".modal")`));
+await bezSeti();
 ok("нет ошибок JS",!errs.length,errs);
 console.log(`\n${fails?"КРАСНОЕ: "+fails+" не прошло":"Всё прошло"}. Снимки: ${sp}`);
 clearTimeout(stop);ws.close();ch.kill();srv.close();process.exit(fails?1:0);

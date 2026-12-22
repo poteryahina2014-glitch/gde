@@ -102,18 +102,26 @@ await askBtn("Удалить");await W(300);
 ok("место удалено, всё переехало",!__db.w_places.some(p=>p.id===id(1))&&__db.w_places.find(p=>p.id===id(3)).parent_id===null&&__db.w_items.find(i=>i.id===id(108)).place_id===null);
 await nav("p="+id(7));$("#editPlace").click();await W(100);$("#pDel").click();await W(50);ok("внутрь родителя",/1 вещь переедет в «Шкаф в коридоре»/.test($(".ask").innerText),$(".ask").innerText);
 await askBtn("Остаться");key(document.body,"Escape");await W(600);
-// нет связи
-await nav("p="+id(4));const before=txt();window.__offline=true;back();await W(300);
-ok("нет связи — список на месте",txt()===before);ok("сообщение",/Нет связи — показано/.test($(".toast").innerText));
+// нет связи: всё сохраняется на устройстве и уходит, когда связь вернулась
+const net=async on=>{window.__offline=!on;window.dispatchEvent(new Event(on?"online":"offline"));await W(400)};
+const chip=()=>($("#net-chip")||{}).textContent||"";
+await nav("p="+id(4));const box=()=>JSON.stringify([...document.querySelectorAll("header,#main,#quick")].map(e=>e.getBoundingClientRect().top));const b0=box(),t0=txt();
+await net(false);ok("нет связи — список на месте, ничего не сдвинулось",txt()===t0&&box()===b0,[b0,box()]);ok("пометка",chip()==="Нет связи",chip());
 type($("#quickName"),"Спички");$("#quick").requestSubmit();await W(300);
-ok("не сохранилось — текст вернулся",$("#quickName").value==="Спички"&&!/Спички/.test(txt()),txt());
-ok("сообщение 2",/Не удалось сохранить: нет связи/.test($(".toast").innerText),$(".toast").innerText);
+ok("без связи вещь добавилась",$("#quickName").value===""&&/Спички/.test(txt())&&!item("Спички")&&/отправлю позже: 1/.test(chip()),[txt(),chip()]);
+ok("сообщение — сохранено здесь",/Сохранено здесь/.test($(".toast").innerText),$(".toast").innerText);
 await open("Консервы");type($("#iNote"),"горошек");$("#iSave").click();await W(700);
-ok("окно вернулось с набранным",$("#iNote")&&$("#iNote").value==="горошек"&&/тушёнка/.test(txt())&&!/горошек/.test(txt()),txt());
-window.__offline=false;$("#iSave").click();await W(700);ok("связь есть — сохранилось",!$(".modal")&&item("Консервы").note==="горошек"&&/горошек/.test(txt()));
-window.__offline=true;$("#editPlace").click();await W(100);$("#pDel").click();await askBtn("Удалить");
-ok("без связи место не удалилось",__db.w_places.some(p=>p.id===id(4))&&/Консервы/.test(txt()),txt());
-await open("Консервы");$("#iDel").click();await askBtn("Удалить");ok("без связи вещь вернулась",/Консервы/.test(txt())&&!!item("Консервы"),txt());window.__offline=false;
+ok("правка без связи — на экране",!$(".modal")&&/горошек/.test(txt())&&item("Консервы").note==="тушёнка",txt());
+$("#editPlace").click();await W(100);$("#pDel").click();await askBtn("Удалить");
+ok("место удалилось на экране, в базе ещё есть",!/Консервы/.test(txt())&&__db.w_places.some(p=>p.id===id(4)),txt());
+await net(true);await W(500);
+ok("связь вернулась — всё в базе",!chip()&&!__db.w_places.some(p=>p.id===id(4))&&item("Консервы").note==="горошек"&&item("Консервы").place_id===null&&__db.w_items.filter(i=>i.name==="Спички").length===1,[chip(),item("Консервы")]);
+await nav("p=none");await net(false);await open("Консервы");$("#iDel").click();await askBtn("Удалить");ok("без связи вещь удалилась на экране",!/Консервы/.test(txt())&&!!item("Консервы"));
+await net(true);await W(300);ok("и в базе — со связью",!item("Консервы"));
+// база отказала при связи — как раньше: экран прежний, окно с набранным открыто снова
+await nav("p="+id(3));NET.refuse="any";const u0=crypto.randomUUID;crypto.randomUUID=()=>{const x=u0.call(crypto);if(NET.refuse==="any")NET.refuse=x;return x};
+type($("#quickName"),"Отказ");$("#quick").requestSubmit();await W(500);crypto.randomUUID=u0;NET.refuse=null;
+ok("отказ базы — текст вернулся, причина видна",$("#quickName").value==="Отказ"&&!item("Отказ")&&/Не удалось сохранить: нарочно/.test($(".toast").innerText)&&!chip(),[$("#quickName").value,$(".toast").innerText]);type($("#quickName"),"");
 // справка и настройки
 $("#help").click();await W(100);const hh=$(".modal").offsetHeight;$$(".help details").forEach(d=>d.open=true);await W(50);
 ok("справка не растёт",$(".modal").offsetHeight===hh,[hh,$(".modal").offsetHeight]);$(".modal [data-close]").click();await W(600);
@@ -124,8 +132,8 @@ ok("темы: 4 кружка, выбрана родная",th.length===4&&th[0].
 th[3].click();await W(50);
 ok("темы: ночь на экране",bgc()==="rgb(34, 26, 61)"&&th[3].getAttribute("aria-pressed")==="true"&&th[0].getAttribute("aria-pressed")==="false"&&$(".thm-name").innerText==="Фиолетовая ночь"&&$('meta[name="theme-color"]').content==="#4b3a8a",[bgc(),$(".thm-name").innerText]);
 ok("темы: в аккаунте и на устройстве",__user.user_metadata.gde_theme==="night"&&localStorage.getItem("theme:gde_theme")==="night",__user.user_metadata);
-window.__offline=true;th[1].click();await W(50);
-ok("темы: без связи — тема на экране и сообщение",bgc()==="rgb(244, 241, 234)"&&/Не удалось сохранить тему/.test(($(".toast")||{}).innerText),bgc());window.__offline=false;
+window.__offline=true;th[1].click();await W(150);
+ok("темы: без связи — тема на экране и сообщение",bgc()==="rgb(244, 241, 234)"&&/Не удалось сохранить тему/.test(($(".toast")||{}).innerText),bgc());await net(true);
 th[0].click();await W(50);
 ok("темы: родная вернулась",bgc()===bg0&&__user.user_metadata.gde_theme==="own"&&!document.documentElement.style.getPropertyValue("--bg")&&$('meta[name="theme-color"]').content==="#9a5b2a",bgc());
 Themes.fromUser({user_metadata:{gde_theme:"blue"}});ok("темы: выбранная на другом устройстве приходит из аккаунта",Themes.current()==="blue"&&localStorage.getItem("theme:gde_theme")==="blue"&&$(".thm-name").innerText==="Синяя");

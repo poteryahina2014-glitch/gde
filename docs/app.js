@@ -9,7 +9,8 @@ const norm=s=>String(s||"").toLowerCase().replace(/ё/g,"е").replace(/\s+/g," "
 const DAY=864e5;
 
 /* ---------- data: Supabase tables, camelCase in the app, snake_case in the base ---------- */
-const sb=supabase.createClient(CONFIG.url,CONFIG.key);
+// sb — обёртка offline.js: запись сначала ложится на устройство, потом уходит в базу; без связи чтение — из последнего снимка
+const sb=OFF.client(o=>supabase.createClient(CONFIG.url,CONFIG.key,o),{...OFF_GDE,uid:()=>user&&user.id,say:t=>toast(t),reload:()=>load(true)});
 const TBL={places:"w_places",items:"w_items",rules:"w_rules"};
 const COLS=Object.keys(TBL);
 const FIELDS={
@@ -35,12 +36,12 @@ let user=null,loaded=false;
 
 const queues={};
 function enqueue(path,fn){const p=(queues[path]||Promise.resolve()).then(fn,fn);queues[path]=p.catch(()=>{});return p}
-const isNet=e=>navigator.onLine===false||/failed to fetch|networkerror|load failed|network request/i.test(e&&e.message||"");
-function fail(e){console.error(e);toast("Не удалось сохранить: "+(isNet(e)?"нет связи":e&&e.message||"проверь интернет"));load(true)}
+const isNet=e=>!!(e&&e.offline)||/failed to fetch|networkerror|load failed|network request/i.test(e&&e.message||"");
+function fail(e){console.error(e);toast("Не удалось сохранить: "+(e&&e.message||"проверь интернет"));load(true)}
 const newId=()=>crypto.randomUUID();
 const done=r=>{if(r.error)throw r.error;return r};
 
-// srv — то, что точно есть в базе: не сохранилось — экран возвращается к нему
+// srv — то, что точно сохранено (в базе или в очереди на устройстве): не сохранилось — экран возвращается к нему
 let srv={places:{},items:{},rules:{}};
 const pend={};
 let wseq=0;   // меняется при каждой записи: ответ load, начатый до неё, устарел
@@ -59,13 +60,16 @@ function write(col,id,fn,ok){
 }
 function put(col,id,data){
   S[col][id]=Object.assign({},S[col][id],data,{id});render();
-  return write(col,id,()=>sb.from(TBL[col]).upsert({id,...toRow(col,data)}).then(done),()=>{srv[col][id]=Object.assign({},srv[col][id],data,{id})});
+  return write(col,id,()=>sb.from(TBL[col]).insert({id,...toRow(col,data)}).then(done),()=>{srv[col][id]=Object.assign({},srv[col][id],data,{id})});
 }
 function patch(col,id,p){
   const cur=S[col][id];if(!cur)return Promise.resolve(false);
+  if(!Object.keys(p).length)return Promise.resolve(true);
   S[col][id]=Object.assign({},cur,p);render();
   return write(col,id,()=>sb.from(TBL[col]).update(toRow(col,p)).eq("id",id).then(done),()=>{if(srv[col][id])srv[col][id]=Object.assign({},srv[col][id],p)});
 }
+// только то, что поменяли в окне: остальное за это время могли поправить на другом устройстве
+function diff(was,data){const o={};for(const k in data)if(JSON.stringify(was[k]||null)!==JSON.stringify(data[k]||null))o[k]=data[k];return o}
 function del(col,id){
   delete S[col][id];render();
   return write(col,id,()=>sb.from(TBL[col]).delete().eq("id",id).then(done),()=>{delete srv[col][id]});
@@ -81,37 +85,56 @@ async function all(t){
     if(!r.data.length||rows.length>=r.count)return rows;
   }
 }
-async function fetchAll(){
-  const rs=await Promise.all(COLS.map(c=>all(TBL[c])));
-  const out={};COLS.forEach((c,i)=>{const o={};rs[i].forEach(r=>o[r.id]=fromRow(r));out[c]=o});   // по id: строка, пришедшая дважды, не задвоится
+async function fetchRows(){const rs=await Promise.all(COLS.map(c=>all(TBL[c])));return Object.fromEntries(COLS.map((c,i)=>[TBL[c],rs[i]]))}
+// строки базы → то, с чем работает экран (по id: строка, пришедшая дважды, не задвоится)
+function toState(rows){
+  const out={};COLS.forEach(c=>{const o={};(rows[TBL[c]]||[]).forEach(r=>o[r.id]=fromRow(r));out[c]=o});
+  // два устройства без связи вложили места друг в друга — кольцо не видно ниоткуда: верхним становится одно из них
+  for(const id of Object.keys(out.places).sort()){
+    const seen=new Set([id]);let p=out.places[id].parentId;
+    while(p&&out.places[p]&&!seen.has(p)){seen.add(p);p=out.places[p].parentId}
+    if(p===id)out.places[id].parentId=null;
+  }
   return out;
 }
+async function fetchAll(){return toState(await fetchRows())}
+function show(d){S=d;srv={};COLS.forEach(c=>srv[c]={...S[c]});loaded=true;render()}
 async function load(quiet){
   try{
-    const w=wseq,d=await fetchAll();if(w!==wseq)return load(quiet);
-    S=d;srv={};COLS.forEach(c=>srv[c]={...S[c]});loaded=true;render()}
+    const has=await OFF.has();
+    if(!loaded&&has){const w=wseq,d=toState(await OFF.overlay());if(!loaded&&w===wseq)show(d)}   // сначала — то, что на устройстве, не ждать связи
+    await OFF.sync();   // есть ли связь; накопленное без неё — отправить
+    if(OFF.off&&!has)throw {offline:true,message:"Нет связи"};
+    const w=wseq,v=OFF.ver();
+    let rows=OFF.off?{}:await fetchRows();
+    if(OFF.off)rows={};else OFF.put(rows,v);   // связь пропала посередине — целиком из снимка
+    const d=toState(await OFF.overlay(rows));   // ещё не отправленное — сверху
+    if(!user)return;
+    if(w!==wseq)return load(quiet);
+    show(d)}
   catch(e){
-    console.error(e);
+    if(!isNet(e))console.error(e);
     const net=isNet(e),why=e&&e.message||"";
     if(loaded){if(quiet!==true)toast(net?"Нет связи — показано загруженное раньше":"Не удалось обновить: "+why);return}
     const noTable=/42P01|PGRST205/.test(e&&e.code||"")||/does not exist|schema cache/i.test(why);
     main.innerHTML=noTable?`<div class="empty"><b>База ещё не готова</b>Нужно один раз запустить файл <code>001_gde.sql</code> в Supabase → SQL Editor.</div>`
-      :`<div class="empty"><b>${net?"Нет связи":"Не удалось загрузить"}</b>${net?"":`<p>${esc(why)}</p>`}<button class="btn" id="retry">Повторить</button></div>`;
+      :`<div class="empty"><b>${net?"Нет связи":"Не удалось загрузить"}</b>${net?"<p>Первый раз нужен интернет — потом откроется и без него.</p>":`<p>${esc(why)}</p>`}<button class="btn" id="retry">Повторить</button></div>`;
     const r=$("#retry");if(r)r.onclick=()=>load();
   }
 }
-let channel=null;
+let channel=null,rtT=0;
 function listen(){
   if(channel)return;
   channel=sb.channel("gde");
-  COLS.forEach(c=>channel.on("postgres_changes",{event:"*",schema:"public",table:TBL[c]},p=>{
+  COLS.forEach(c=>channel.on("postgres_changes",{event:"*",schema:"public",table:TBL[c]},async p=>{
+    const gone=p.eventType==="DELETE";OFF.got(TBL[c],(gone?p.old:p.new).id,gone?null:p.new);   // и в снимок на устройстве
+    if(await OFF.count()){clearTimeout(rtT);rtT=setTimeout(()=>{if(user)load(true)},1500);return}   // есть неотправленное — load наложит его сверху, а не затрёт
     if(p.eventType==="DELETE"){delete S[c][p.old.id];delete srv[c][p.old.id]}else S[c][p.new.id]=srv[c][p.new.id]=fromRow(p.new);
     render();
   }));
   channel.subscribe();
 }
 document.addEventListener("visibilitychange",()=>{if(!document.hidden&&user)load()});
-window.addEventListener("online",()=>{if(user)load(true)});
 
 /* ---------- sign-in: the same account as in «Задачи» and Корзинка ---------- */
 function renderLogin(msg="",err=false){
@@ -130,12 +153,19 @@ function renderLogin(msg="",err=false){
     if(error)renderLogin(/invalid login/i.test(error.message)?"Неверная почта или пароль":error.message,true);
   });
 }
-sb.auth.onAuthStateChange((ev,session)=>{
-  const was=user&&user.id;user=session?session.user:null;
+function setUser(u){
+  const was=user&&user.id;user=u||null;
   if(!user){loaded=false;renderLogin();return}
   $("#top").hidden=false;Themes.fromUser(user);
   if(was!==user.id)setTimeout(()=>{load();listen()},0);
+}
+sb.auth.onAuthStateChange((ev,session)=>{
+  if(ev==="SIGNED_OUT"){OFF.signedOut();return setUser(null)}
+  setUser(session?session.user:OFF.savedUser());   // вход истёк, а связи нет: остаёмся с тем, кто вошёл на этом устройстве
 });
+// не ждать, пока supabase полминуты пробует обновить вход без связи
+setTimeout(()=>{if(!user&&OFF.savedUser())setUser(OFF.savedUser())},0);
+if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});   // просьба браузеру не чистить данные приложения
 
 /* ---------- places tree ---------- */
 const places=()=>Object.values(S.places);
@@ -404,7 +434,8 @@ let onClose=null;
 const HELP=[
   ["Места и вещи","Места вкладываются друг в друга: дача → шкаф → сумка. «Где находится» пусто — место верхнего уровня (дача, квартира); в списке сначала само место, потом путь к нему. Перевезла сумку в квартиру — выбери ей новое место, всё внутри переедет вместе с ней. Переложила вещь — выбери у неё новое место. Быстро добавить вещь — строка «Добавить вещь сюда…», можно «Мышка ×2» или «Мышка 2 шт»; недописанное в ней остаётся, пока не добавишь или не сотрёшь. Количество 0 — вещь в списке есть, но самой её сейчас нет: в проверке сумок она не считается. Больше 999 999 не вписать. Второе место с тем же названием рядом — приложение переспросит. На компьютере разделы и верхние места — в колонке слева, места внутри — карточками, вещи — в две колонки."],
   ["Удаление","🗑 всегда спрашивает отдельным окном. Удаляешь место внутри другого — всё, что в нём, переедет в то, другое. Удаляешь место верхнего уровня — места внутри сами станут верхними, а вещи попадут в «Без места» (там вещи, у которых место не указано или удалено)."],
-  ["Сохранение и связь","Enter в окне сохраняет. Закрываешь окно с набранным — приложение спросит: «Не сохранять», «Остаться» или «Сохранить»; «Назад» на телефоне закрывает окно. Нет интернета — загруженное остаётся на экране, посмотреть можно, но правки не сохранятся: на экране вернётся прежнее, а окно с набранным откроется снова."],
+  ["Сохранение и связь","Enter в окне сохраняет. Закрываешь окно с набранным — приложение спросит: «Не сохранять», «Остаться» или «Сохранить»; «Назад» на телефоне закрывает окно. Не получилось сохранить — на экране вернётся прежнее, а окно с набранным откроется снова."],
+  ["Без интернета","Приложение открывается и показывает то, что загрузилось в последний раз. Можно добавлять, менять, перекладывать и удалять вещи, места и правила: всё хранится на этом устройстве, даже если закрыть приложение. Внизу видно «Нет связи · отправлю позже: 3». Связь вернулась — при открытом приложении само отправится; если оно закрыто — когда откроешь. Нажми на пометку, чтобы проверить связь сразу. Одно и то же меняли на двух устройствах — останется более поздняя правка. Удалила вещь без связи, а на другом устройстве её потом правили — вещь останется. Памятка о сроке появится в «Задачах», когда изменения отправятся. Только с интернетом: первый вход, загрузка из файла, выход, запоминание темы в аккаунте. В самый первый раз приложение нужно открыть со связью."],
   ["Поиск","Строка поиска вверху находит вещи и места — по названию и по заметке. Слов может быть несколько, в любом порядке и не целиком: «телефон зарядк» найдёт «Зарядка для телефона». Найденное подсвечено."],
   ["Тревожные сумки","Открой сумку → ✎ → галочка «Тревожная сумка». На вкладке «Проверка» добавь правила — что обязательно должно быть, например «Зарядка для телефона», нужно 1. Правило — одно на все тревожные сумки. «Узнавать по словам в названии вещи»: можно начало слова («зарядк» найдёт и «зарядка», и «зарядку»); через пробел — нужны все слова сразу, в любом порядке («провод hdmi»), через запятую — подойдёт любой вариант («usb-c, type-c»). У нового правила слова подставляются из названия сами — все, кроме «для», «от» и похожих; лишнее сотри. Первый щелчок в поле выделяет подставленное целиком: начнёшь печатать — оно заменится, щёлкни ещё раз — допишешь к нему. «Сейчас подходят» показывает, какие вещи найдутся. ✓ — сколько нужно, ✕ — не хватает, ! — лишнее: больше нормы, надо переложить. Сумка внутри сумки проверяется отдельно. «Не хватает всего» наверху — то же самое одним списком на все сумки: сколько штук докупить всего и в какие сумки; 📋 копирует его текстом («Батарейка — 7»)."],
   ["Числа на вкладках","У «Проверки» — сколько всего поправить в тревожных сумках: и нехватка, и лишнее. У «Сроков» — у скольких вещей срок сегодня или уже истёк. На «Сроках» красное — истёк или сегодня, жёлтое — осталось 30 дней и меньше, серое — дальше."],
@@ -540,7 +571,7 @@ function itemModal(id,placeDefault,typed){
       if(gone("items",id))return;
       const data={name,qty:Math.max(0,Math.round(+q("#iQty").value||0)),placeId:q("#iPlace").value||null,note:q("#iNote").value.trim(),checkOn:q("#iDate").value||null};
       closeModal();
-      (id?patch("items",id,data):put("items",newId(),data)).then(ok=>reopen(ok,()=>itemModal(id,placeDefault,data)));
+      (id?patch("items",id,diff(was,data)):put("items",newId(),data)).then(ok=>reopen(ok,()=>itemModal(id,placeDefault,data)));
     });
     if(id)q("#iDel").onclick=async()=>{if(await confirmDel(`Удалить «${was.name}»?`)){closeModal();del("items",id)}};
     if(!id)setTimeout(()=>q("#iName").focus(),50);
@@ -570,7 +601,7 @@ function placeModal(id,parentDefault,typed){
         &&await ask(`«${name}» здесь уже есть. Сохранить ещё одно такое же?`,[{v:null,label:"Остаться"},{v:"yes",label:"Сохранить",cls:"pri"}])!=="yes")return;
       closeModal();
       const again=ok=>reopen(ok,()=>placeModal(id,parentDefault,data));
-      if(id)patch("places",id,data).then(again);
+      if(id)patch("places",id,diff(was,data)).then(again);
       else{const nid=newId();put("places",nid,{...data,order:kids(data.parentId||"").length}).then(again);go("places",nid)}
     });
     if(id){
@@ -616,7 +647,7 @@ function ruleModal(id,typed){
       if(gone("rules",id))return;
       const data={name,words:words().length?words():[autoWord(name)],need:Math.max(1,Math.round(+q("#rNeed").value||1))};
       closeModal();
-      (id?patch("rules",id,data):put("rules",newId(),{...data,order:rules().length})).then(ok=>reopen(ok,()=>ruleModal(id,data)));
+      (id?patch("rules",id,diff(was,data)):put("rules",newId(),{...data,order:rules().length})).then(ok=>reopen(ok,()=>ruleModal(id,data)));
     });
     if(id)q("#rDel").onclick=async()=>{if(await confirmDel(`Удалить правило «${was.name}»?`)){closeModal();del("rules",id)}};
     else setTimeout(()=>q("#rName").focus(),50);
@@ -651,7 +682,12 @@ function settingsModal(){
     })};
     q("#exp").onclick=exportFile;
     Themes.wire(m,sb,()=>toast("Не удалось сохранить тему в аккаунте: нет связи. На этом устройстве она останется"));
-    q("#out").onclick=()=>{closeModal();sb.auth.signOut()};
+    q("#out").onclick=async()=>{
+      if(OFF.off)return toast("Нет связи — выйти можно только с интернетом");
+      const n=await OFF.count();
+      if(n&&await ask(`Не отправлено изменений: ${n}. Они останутся на этом устройстве до следующего входа. Выйти?`,[{v:null,label:"Остаться"},{v:"yes",label:"Выйти",cls:"danger"}])!=="yes")return;
+      closeModal();sb.auth.signOut();
+    };
   });
 }
 let importMode="add";
@@ -659,6 +695,8 @@ $("#import-file").addEventListener("change",async e=>{
   const f=e.target.files[0];if(!f)return;
   let d;try{d=JSON.parse(await f.text())}catch(err){toast("Это не файл с данными (.json)");return}
   closeModal();
+  await OFF.sync();
+  if(OFF.off){toast("Нет связи — загрузить файл можно только с интернетом");return}
   try{const r=await importData(d,importMode);toast(`Загружено: ${plural(r.places,"место","места","мест")}, ${plural(r.items,"вещь","вещи","вещей")}, ${plural(r.rules,"правило","правила","правил")}`)}
   catch(err){console.error(err);toast("Не удалось загрузить: "+(err.message||err))}
   await load();go("places","");
