@@ -122,6 +122,9 @@ await net(true);await W(300);ok("и в базе — со связью",!item("К
 await nav("p="+id(3));NET.refuse="any";const u0=crypto.randomUUID;crypto.randomUUID=()=>{const x=u0.call(crypto);if(NET.refuse==="any")NET.refuse=x;return x};
 type($("#quickName"),"Отказ");$("#quick").requestSubmit();await W(500);crypto.randomUUID=u0;NET.refuse=null;
 ok("отказ базы — текст вернулся, причина видна",$("#quickName").value==="Отказ"&&!item("Отказ")&&/Не удалось сохранить: нарочно/.test($(".toast").innerText)&&!chip(),[$("#quickName").value,$(".toast").innerText]);type($("#quickName"),"");
+await open("Провод HDMI");const n1=item("Провод HDMI").note;type($("#iNote"),"набранное");NET.refuse="update";$("#iSave").click();await W(700);
+ok("отказ базы — окно вернулось с набранным, на экране прежнее",$("#iNote")&&$("#iNote").value==="набранное"&&item("Провод HDMI").note===n1&&!/набранное/.test(txt()),txt());
+NET.refuse=null;$("#iSave").click();await W(700);ok("сохранилось со второго раза",!$(".modal")&&item("Провод HDMI").note==="набранное");
 // справка и настройки
 $("#help").click();await W(100);const hh=$(".modal").offsetHeight;$$(".help details").forEach(d=>d.open=true);await W(50);
 ok("справка не растёт",$(".modal").offsetHeight===hh,[hh,$(".modal").offsetHeight]);$(".modal [data-close]").click();await W(600);
