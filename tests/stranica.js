@@ -129,6 +129,11 @@ NET.refuse=null;$("#iSave").click();await W(700);ok("сохранилось со
 $("#help").click();await W(100);const hh=$(".modal").offsetHeight;$$(".help details").forEach(d=>d.open=true);await W(50);
 ok("справка не растёт",$(".modal").offsetHeight===hh,[hh,$(".modal").offsetHeight]);$(".modal [data-close]").click();await W(600);
 $("#gear").click();await W(100);ok("📁 со словами",/Выбрать файл/.test($("#imp").innerText));$(".modal [data-close]").click();await W(600);ok("всё закрыто",!$(".modal")&&!history.state);
+// напоминание о неотправленном: разрешение — только по кнопке, окно не прыгает
+let perm='default';window.__asked=0;Object.defineProperty(Notification,'permission',{get:()=>perm,configurable:true});Notification.requestPermission=async()=>{__asked++;return perm='granted'};
+$("#gear").click();await W(100);const gh=$(".modal").offsetHeight,as0=__asked;$("#tellOn").click();await W(100);
+ok("⚙: напоминать о неотправленном — только по кнопке",as0===0&&__asked===1&&$("#tell").innerText.trim()==="✓ Включено"&&$(".modal").offsetHeight===gh,[as0,__asked,$("#tell").innerText,gh,$(".modal").offsetHeight]);
+$(".modal [data-close]").click();await W(600);
 // темы: ⚙ → кружки; тема сразу на экране, в памяти устройства и в аккаунте
 $("#gear").click();await W(100);const th=$$(".thm button"),bgc=()=>getComputedStyle(document.body).backgroundColor,bg0=bgc();
 ok("темы: 4 кружка, выбрана родная",th.length===4&&th[0].getAttribute("aria-pressed")==="true"&&$(".thm-name").innerText==="Кофейная",th.length);
