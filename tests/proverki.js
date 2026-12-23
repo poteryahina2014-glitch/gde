@@ -137,8 +137,11 @@ async function sroki(){
     ok("в списке — ближайший и остальные",/16\.10\.2027/.test(await txt())&&/ещё 18\.05\.2028, 08\.06\.2028/.test(await txt()),await txt());
     // второй срок без даты — не сохраняется молча
     await click(txtBtn("[data-item]","Кофе"));await click("#iMore");await click("#iSave");ok("пачка без даты — окно не закрылось",await J(`!!document.querySelector("#iSave")`));
+    await click(`([...document.querySelectorAll(".pk .x")].pop())`);ok("пустая пачка добавлена зря и убрана — штуки не пропали",await J(`document.querySelector("#iQty").value+document.querySelector("label[for=iQty]").textContent`)==="3Всего штук",await J(`document.querySelector("#iQty").value`));await click("#iMore");
     for(let i=0;i<3;i++)await click(`([...document.querySelectorAll(".pk .x")].pop())`);
     ok("лишние убраны — одна дата, штуки снова можно вписать",await J(`document.querySelectorAll(".pk").length===1&&!document.querySelector("#iQty").disabled`));
+    await set("#iQty","3");await click("#iMore");await click(`([...document.querySelectorAll(".pk .x")].pop())`);
+    ok("«ещё срок» нажата зря — снова 3 штуки",await J(`document.querySelector("#iQty").value+document.querySelector("#iQty").disabled+document.querySelector("label[for=iQty]").textContent`)==="3falseСколько штук",await J(`document.querySelector("#iQty").value`));
     // только месяц и своё «Напомнить»
     await click(txtBtn(".seg button","месяц"));ok("дата стала месяцем",await J(`document.querySelector("#iDate").value`)==="2027-10",await J(`document.querySelector("#iDate").value`));
     await set("#iDate","2028-12");await set("#iLead","3m");ok("своё напоминание",await when()==="01.09.2028",await when());
@@ -148,6 +151,9 @@ async function sroki(){
     await key("Escape");ok("ничего не меняла — без вопроса",await J(`!document.querySelector(".ask")&&!document.querySelector(".modal")`));
     await click(txtBtn("[data-item]","Кофе"));await click(txtBtn(".seg button","день"));await set("#iLead","");await click("#iSave");k=await it("Кофе молотый");
     ok("обратно на день и «как у вида»",k.packs===null&&k.check_on==="2028-12-01"&&k.lead===null,k);
+    // не сохранила и сразу перешла на другую вкладку
+    await click(txtBtn("[data-item]","Кофе"));await set("#iKind","med");await key("Escape");await W(900);await click(txtBtn(".ask button","Не сохранять"));await click(w<900?'[data-tab="dates"]':txtBtn("#side button","Сроки"));
+    ok("после «Не сохранять» вкладка открывается",/dates/.test(await J("location.hash")),await J("location.hash"));await load(P(4));await click("#quickName");await type("Кофе молотый ×3");await key("Enter");await click(txtBtn("[data-item]","Кофе"));await set("#iDate","2028-12-01");await click("#iSave");
     // старая вещь без вида; новая вещь: вид меняется по названию, пока не выбран
     await click(txtBtn("[data-item]","Вода"));ok("у старой вещи вид предложен по названию",await J(`document.querySelector("#iKind").value`)==="food");await key("Escape");
     // сроки: пора / дальше
@@ -219,7 +225,7 @@ for(const [w,h,m,tag] of [[375,760,true,"m"],[1200,850,false,"d"]]){
   ok("после Enter окно закрыто",await J(`!document.querySelector(".modal")`));
   // пустое название
   await click(txtBtn("[data-item]","Мышка"));await J(`document.querySelector("#iName").value=""`);await click("#iSave");await shot(tag+"-empty");
-  await key("Escape");await shot(tag+"-ask");
+  await key("Escape");await W(900);
   const aw=await J(`(()=>{const m=document.querySelector(".ask .modal");return [m.scrollWidth<=m.clientWidth,[...m.querySelectorAll(".btn")].every(b=>b.scrollWidth<=b.clientWidth+1),m.getBoundingClientRect().right<=innerWidth]})()`);ok("вопрос помещается",aw&&aw.every(Boolean),aw);
   await W(800);await click(txtBtn(".ask .btn","Не сохранять"),2);ok("двойной щелчок «Не сохранять» ничего не открыл",await J(`!document.querySelector(".modal")`));
   // удаление места

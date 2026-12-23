@@ -600,7 +600,7 @@ function itemModal(id,placeDefault,typed){
       q("#iPacks").innerHTML=pk.map((p,n)=>`<div class="pk" data-n="${n}"><input ${n?`aria-label="Годен до, пачка ${n+1}"`:`id="iDate"`} type="${p.m?"month":"date"}" value="${p.m?p.on.slice(0,7):p.on}" min="2000-01${p.m?"":"-01"}" max="2099-12${p.m?"":"-31"}"${many?" required":""}>
         <span class="seg" role="group" aria-label="Срок известен"><button type="button" data-m="" aria-pressed="${!p.m}">день</button><button type="button" data-m="1" aria-pressed="${!!p.m}">месяц</button></span>
         <input class="pq" type="number" min="1" max="${MAXQ}" step="1" inputmode="numeric" aria-label="Сколько штук с этим сроком" value="${p.n}"${many?"":" disabled"}><button type="button" class="x" aria-label="Убрать срок"${many||p.on?"":" disabled"}>✕</button></div>`).join("");
-      qty.disabled=many;sum();when();
+      qty.disabled=many;q('label[for="iQty"]').textContent=many?"Всего штук":"Сколько штук";sum();when();
     };
     const sum=()=>{if(pk.length>1)qty.value=pk.reduce((s,p)=>s+p.n,0)};
     const row=e=>pk[e.target.closest(".pk").dataset.n];
@@ -611,7 +611,7 @@ function itemModal(id,placeDefault,typed){
     };
     q("#iPacks").onclick=e=>{
       const b=e.target.closest("button");if(!b)return;const p=row(e);
-      if(b.matches(".x")){if(pk.length>1)pk.splice(pk.indexOf(p),1);else p.on="";}
+      if(b.matches(".x")){if(pk.length>1){pk.splice(pk.indexOf(p),1);if(!p.on&&p.took)pk[pk.length-1].n++;if(pk.length===1)qty.value=pk[0].n}else p.on="";}   // пустую строку добавили зря — взятая у пачки штука возвращается
       else if(b.dataset.m===(p.m?"1":""))return;
       else if(b.dataset.m){p.m=1;if(p.on)p.on=p.on.slice(0,8)+"01"}else delete p.m;
       drawPacks();
@@ -619,7 +619,7 @@ function itemModal(id,placeDefault,typed){
     q("#iMore").onclick=()=>{
       if(pk.length===1)pk[0].n=Math.max(1,Math.round(+qty.value||1));
       const big=pk.find(p=>p.n>1);if(big)big.n--;   // было «3 шт» — отделяем от них одну, а не добавляем четвёртую
-      pk.push({on:"",n:1,...(pk[pk.length-1].m?{m:1}:{})});drawPacks();
+      pk.push({on:"",n:1,took:!!big,...(pk[pk.length-1].m?{m:1}:{})});drawPacks();
       const l=q("#iPacks").lastElementChild;l.scrollIntoView({block:"nearest"});l.querySelector("input").focus();
     };
     // у новой вещи вид подставляется по названию, пока его не выбрали
