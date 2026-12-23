@@ -2,10 +2,18 @@
 // Невидимый Chrome (или Edge) открывает docs/test-mock.html — настоящая страница с поддельной базой в памяти, без входа.
 // Сначала stranica.js (проверки внутри страницы), потом настоящие щелчки и клавиши через DevTools — на телефоне 375 и ПК 1200.
 // Запуск:  node tests/proverki.js        Ответ: 0 — всё прошло, 1 — есть FAIL, 2 — не запустилось или не уложилось в 6 минут.
+// Четыре части идут одновременно, каждая в своём Chrome; одна: node tests/proverki.js stranica|shchelchki|sroki|bezseti
 // Снимки экрана — во временной папке, путь — в конце вывода.
 const http=require("http"),fs=require("fs"),path=require("path"),os=require("os"),{spawn}=require("child_process");
 const docs=path.join(__dirname,"..","docs"),sp=fs.mkdtempSync(path.join(os.tmpdir(),"gde-proverki-"));
 let fails=0;
+const PARTS=["stranica","shchelchki","sroki","bezseti"],part=process.argv[2];
+if(!part){   // все части сразу; вывод — по порядку, целиком
+  Promise.all(PARTS.map(p=>new Promise(r=>{let o="";const c=spawn(process.execPath,[__filename,p]);c.stdout.on("data",d=>o+=d);c.stderr.on("data",d=>o+=d);c.on("close",k=>r([p,k,o]))})))
+    .then(rs=>{for(const [p,,o] of rs)console.log("### "+p+"\n"+o);const bad=rs.filter(r=>r[1]);console.log(bad.length?"КРАСНОЕ: "+bad.map(r=>r[0]).join(", "):"Все части прошли");process.exit(bad.length?Math.max(...bad.map(r=>r[1])):0)});
+  return;
+}
+if(!PARTS.includes(part)){console.log("Нет такой части: "+part);process.exit(2)}
 if(!fs.existsSync(path.join(docs,"test-mock.html"))){console.log("Нет docs/test-mock.html (заглушка не в git) — проверки не запустить");process.exit(2)}
 const BR=["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe","C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"].find(f=>fs.existsSync(f));
 if(!BR){console.log("Нет ни Chrome, ни Edge");process.exit(2)}
@@ -28,7 +36,7 @@ const J=async e=>(await C("Runtime.evaluate",{expression:e,awaitPromise:true,ret
 await C("Runtime.enable");await C("Page.enable");
 const size=(w,h,mob)=>C("Emulation.setDeviceMetricsOverride",{width:w,height:h,deviceScaleFactor:1,mobile:!!mob});
 const dark=v=>C("Emulation.setEmulatedMedia",{features:[{name:"prefers-color-scheme",value:v?"dark":"light"}]});
-const at=async sel=>J(`(()=>{const e=${sel.startsWith("(")?sel:`document.querySelector(${JSON.stringify(sel)})`};if(!e)return null;e.scrollIntoView({block:"nearest"});const r=e.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()`);
+const at=async sel=>J(`(()=>{const e=${sel.startsWith("(")?sel:`document.querySelector(${JSON.stringify(sel)})`};if(!e)return null;e.scrollIntoView({block:"center"});const r=e.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()`);
 const tap=async(x,y,cnt=1)=>{await C("Input.dispatchMouseEvent",{type:"mousePressed",x,y,button:"left",clickCount:cnt});await C("Input.dispatchMouseEvent",{type:"mouseReleased",x,y,button:"left",clickCount:cnt})};
 const click=async(sel,times=1,gap=120)=>{const p=await at(sel);if(!p){console.log("нет элемента",sel);return}for(let i=1;i<=times;i++){await tap(p[0],p[1],i);if(i<times)await W(gap)}await W(450)};
 const type=async t=>{await C("Input.insertText",{text:t});await W(50)};
@@ -50,7 +58,7 @@ async function bezSeti(){
   const move=async(n,to)=>{await click(txtBtn("[data-item]",n));await J(`document.querySelector("#iPlace").value="${to}"`);await click("#iSave")};
   const I=k=>"00000000-0000-4000-8000-"+String(k).padStart(12,"0");
   await size(375,760,true);await load(P(3));await net(false);
-  await put("Фонарик ×2");await move("Мышка",I(5));await click(txtBtn("[data-item]","HDMI"));await J(`document.querySelector("#iDate").value="2027-03-01"`);await click("#iSave");
+  await put("Фонарик ×2");await move("Мышка",I(5));await click(txtBtn("[data-item]","HDMI"));await J(`(()=>{const e=document.querySelector("#iDate");e.value="2027-03-01";e.dispatchEvent(new Event("input",{bubbles:true}))})()`);await click("#iSave");
   await click("#editPlace");await J(`document.querySelector("#pName").value="Сумка без связи"`);await click("#pSave");
   ok("без связи: добавила, переложила, срок, переименовала место",/отправлю позже: 4/.test(await chip())&&/Фонарик/.test(await txt())&&!/Мышка/.test(await txt()),[await chip(),await txt()]);
   await reopen();
@@ -103,11 +111,86 @@ async function bezSeti(){
   await J(`__offline=true`);await reopen();ok("первый раз без связи — честно",/Первый раз нужен интернет/.test(await txt()),await txt());
   await J(`localStorage.removeItem("sb-mock-auth-token")`);
 }
+// срок пачек, месяц, «Напомнить», виды
+async function sroki(){
+  const it=n=>J(`__db.w_items.find(i=>i.name===${JSON.stringify(n)})`),txt=()=>J(`document.querySelector("#main").innerText`);
+  const set=(sel,v)=>J(`(()=>{const e=${sel.startsWith("(")?sel:`document.querySelector(${JSON.stringify(sel)})`};e.value=${JSON.stringify(v)};e.dispatchEvent(new Event(e.tagName==="SELECT"?"change":"input",{bubbles:true}))})()`);
+  const inp=n=>`(document.querySelectorAll(".pk")[${n}].querySelector("input"))`,when=()=>J(`document.querySelector("#iWhen").textContent`),mh=()=>J(`document.querySelector(".modal").offsetHeight`);
+  const day=n=>J(`(()=>{const x=new Date();x.setDate(x.getDate()+${n});return x.getFullYear()+"-"+String(x.getMonth()+1).padStart(2,"0")+"-"+String(x.getDate()).padStart(2,"0")})()`);
+  // день напоминания: конец месяца, високосный, через год — как в базе (tests/baza.mjs сверяет те же)
+  for(const [on,l,r] of [["2027-10-16","2m","2027-08-16"],["2027-03-31","1m","2027-02-28"],["2028-03-31","1m","2028-02-29"],["2027-01-31","2m","2026-11-30"],["2027-01-05","1w","2026-12-29"],["2027-01-05","2w","2026-12-22"],["2027-01-05","0","2027-01-05"],["2027-08-31","6m","2027-02-28"]])
+    ok(`день напоминания ${on} за ${l}`,await J(`VIDY.back("${on}","${l}")`)===r,await J(`VIDY.back("${on}","${l}")`));
+  ok("вид по названию",await J(`["Кофе молотый","Спазмалгон","Шампунь Dove","Провод HDMI","Салфетки для уборки","Документы кота","Что-то"].map(VIDY.guess).join()`)==="food,med,care,tech,home,doc,other",await J(`["Кофе молотый","Спазмалгон","Шампунь Dove","Провод HDMI","Салфетки для уборки","Документы кота","Что-то"].map(VIDY.guess).join()`));
+  for(const [w,h,m,tag] of [[375,760,true,"m"],[1200,850,false,"d"]]){
+    await size(w,h,m);await load(P(4));console.log("== сроки "+w);
+    await click("#quickName");await type("Кофе молотый ×3");await key("Enter");
+    ok("новая вещь — вид по названию",(await it("Кофе молотый")).kind==="food",await it("Кофе молотый"));
+    await click(txtBtn("[data-item]","Кофе"));const h0=await mh();await shot(tag+"-item");
+    ok("окно вещи помещается по ширине",await J(`(()=>{const m=document.querySelector(".modal");return m.scrollWidth<=m.clientWidth&&[...m.querySelectorAll(".pk")].every(p=>p.scrollWidth<=p.clientWidth)})()`));
+    await set("#iDate","2027-10-16");ok("еда — за 2 месяца",await when()==="16.08.2027",await when());
+    await click("#iMore");await set(inp(1),"2028-06-08");await click("#iMore");await set(inp(2),"2028-05-18");
+    ok("окно не выросло от пачек",await mh()===h0,[h0,await mh()]);await shot(tag+"-packs");
+    ok("три пачки — 3 штуки",await J(`document.querySelector("#iQty").value+document.querySelector("#iQty").disabled`)==="3true",await J(`[...document.querySelectorAll(".pq")].map(x=>x.value)`));
+    await set(`(document.querySelectorAll(".pq")[1])`,"5");ok("штуки складываются",await J(`document.querySelector("#iQty").value`)==="7",await J(`document.querySelector("#iQty").value`));await set(`(document.querySelectorAll(".pq")[1])`,"1");
+    await click("#iSave");let k=await it("Кофе молотый");
+    ok("пачки сохранились по порядку, срок — ближайший",k.check_on==="2027-10-16"&&k.qty===3&&JSON.stringify(k.packs)==='[{"n":1,"on":"2027-10-16"},{"n":1,"on":"2028-05-18"},{"n":1,"on":"2028-06-08"}]',k);
+    ok("в списке — ближайший и остальные",/16\.10\.2027/.test(await txt())&&/ещё 18\.05\.2028, 08\.06\.2028/.test(await txt()),await txt());
+    // второй срок без даты — не сохраняется молча
+    await click(txtBtn("[data-item]","Кофе"));await click("#iMore");await click("#iSave");ok("пачка без даты — окно не закрылось",await J(`!!document.querySelector("#iSave")`));
+    for(let i=0;i<3;i++)await click(`([...document.querySelectorAll(".pk .x")].pop())`);
+    ok("лишние убраны — одна дата, штуки снова можно вписать",await J(`document.querySelectorAll(".pk").length===1&&!document.querySelector("#iQty").disabled`));
+    // только месяц и своё «Напомнить»
+    await click(txtBtn(".seg button","месяц"));ok("дата стала месяцем",await J(`document.querySelector("#iDate").value`)==="2027-10",await J(`document.querySelector("#iDate").value`));
+    await set("#iDate","2028-12");await set("#iLead","3m");ok("своё напоминание",await when()==="01.09.2028",await when());
+    await click("#iSave");k=await it("Кофе молотый");
+    ok("месяц и своё «напомнить» сохранились",k.check_on==="2028-12-01"&&k.lead==="3m"&&JSON.stringify(k.packs)==='[{"m":1,"on":"2028-12-01"}]'&&/12\.2028/.test(await txt())&&!/01\.12\.2028/.test(await txt()),[k,await txt()]);
+    await click(txtBtn("[data-item]","Кофе"));ok("открыла снова — месяц на месте",await J(`document.querySelector("#iDate").type+document.querySelector("#iDate").value+document.querySelector("#iLead").value`)==="month2028-123m");
+    await key("Escape");ok("ничего не меняла — без вопроса",await J(`!document.querySelector(".ask")&&!document.querySelector(".modal")`));
+    await click(txtBtn("[data-item]","Кофе"));await click(txtBtn(".seg button","день"));await set("#iLead","");await click("#iSave");k=await it("Кофе молотый");
+    ok("обратно на день и «как у вида»",k.packs===null&&k.check_on==="2028-12-01"&&k.lead===null,k);
+    // старая вещь без вида; новая вещь: вид меняется по названию, пока не выбран
+    await click(txtBtn("[data-item]","Вода"));ok("у старой вещи вид предложен по названию",await J(`document.querySelector("#iKind").value`)==="food");await key("Escape");
+    // сроки: пора / дальше
+    await J(`(()=>{const f=n=>__db.w_items.find(i=>i.name===n);Object.assign(f("Вода 0,5 л"),{kind:"food",check_on:"${await day(50)}"});Object.assign(f("Корм для кошки (запас)"),{kind:"food",check_on:"${await day(90)}"});document.dispatchEvent(new Event("visibilitychange"));location.hash="t=dates"})()`);await W(400);
+    const t=await txt();ok("«Сроки»: пора — истёкшие и те, чей день наступил",/Пора\s*2[\s\S]*Консервы[\s\S]*Вода[\s\S]*Дальше\s*2[\s\S]*Корм[\s\S]*напомнит[\s\S]*Кофе/.test(t),t);
+    ok("число на вкладке — о скольких пора",await J(`document.querySelector("#cntDates").textContent`)==="2");
+    ok("жёлтая пометка у «пора»",await J(`document.querySelectorAll(".b-soon").length===1&&document.querySelectorAll(".b-late").length===1`));await shot(tag+"-dates");
+    // ⚙: у вида другое «напомнить»
+    await click("#gear");await click("#kinds");await shot(tag+"-kinds");ok("окно видов помещается",await J(`(()=>{const m=document.querySelector(".modal");return m.scrollWidth<=m.clientWidth})()`));
+    await set('[data-kind="food"]',"0");await click("#kSave");
+    ok("у еды «в день срока» — вода уже не «пора»",await J(`__db.w_kinds.find(k=>k.code==="food").lead`)==="0"&&/Пора\s*1/.test(await txt()),await txt());
+    // место: по видам и по алфавиту
+    await J(`location.hash="${P(4)}"`);await W(300);const g=await J(`[...document.querySelectorAll(".gh")].map(e=>e.innerText)`);
+    ok("вещи по видам",g.length>=2&&/^Еда/.test(g[0]),g);await shot(tag+"-place-kinds");
+    await click("#sort");ok("по алфавиту — без заголовков",await J(`!document.querySelector(".gh")&&document.querySelector("#sort").innerText==="По алфавиту"`));
+    await load(P(4));ok("выбор сортировки запомнился",await J(`document.querySelector("#sort").innerText`)==="По алфавиту");await click("#sort");
+    ok("ничего не вылезает вбок",await J(`document.documentElement.scrollWidth<=innerWidth`));
+    // без связи
+    const net=async on=>{await J(`__offline=${!on};dispatchEvent(new Event("${on?"online":"offline"}"))`);await W(700)};
+    await net(false);await click(txtBtn("[data-item]","Вода"));await set("#iDate","2027-05-01");await click("#iMore");await set(inp(1),"2027-09-01");await set("#iLead","1w");await click("#iSave");
+    await click("#gear");await click("#kinds");await set('[data-kind="med"]',"3m");await click("#kSave");
+    ok("без связи: пачки на экране, в базе ещё нет",/ещё 01\.09\.2027/.test(await txt())&&!(await it("Вода 0,5 л")).packs,await txt());
+    await J(`NET.login=false;mockKeep()`);await C("Page.reload");await W(1300);ok("закрыла и открыла без связи — на месте",/ещё 01\.09\.2027/.test(await txt()),await txt());
+    await net(true);k=await it("Вода 0,5 л");ok("связь вернулась — всё в базе",k.check_on==="2027-05-01"&&k.packs.length===2&&k.lead==="1w"&&await J(`__db.w_kinds.find(k=>k.code==="med").lead`)==="3m",k);
+    await J(`localStorage.removeItem("sb-mock-auth-token")`);
+    // базу ещё не обновляли: таблицы видов нет
+    await load(P(4));
+  }
+  // файл: туда и обратно
+  await load("");await J(`(()=>{const d=new DataTransfer();d.items.add(new File([JSON.stringify({items:[{name:"Чай",place:"НЗ",packs:["2028-09",{on:"2028-11-05",n:2}],lead:"1m"},{name:"Мыло",place:"НЗ",check_on:"2028-12",kind:"Гигиена"},{name:"Рис",place:"НЗ",check_on:"2027-01-15",qty:4}]})],"a.json"));const f=document.querySelector("#import-file");f.files=d.files;f.dispatchEvent(new Event("change"))})()`);await W(900);
+  const a=await it("Чай"),b=await it("Мыло"),c=await it("Рис");
+  ok("файл: пачки, месяц, вид",a.qty===3&&a.kind==="food"&&a.lead==="1m"&&JSON.stringify(a.packs)==='[{"m":1,"n":1,"on":"2028-09-01"},{"n":2,"on":"2028-11-05"}]'&&b.kind==="care"&&b.packs[0].m===1&&c.check_on==="2027-01-15"&&!c.packs&&c.qty===4,[a,b,c]);
+}
+if(part==="sroki"){await size(375,760,true);await load();await sroki()}
+if(part==="bezseti")await bezSeti();
+if(part==="stranica"){
 // проверки внутри страницы
 await size(1200,850,false);await load();
 const res=await J(fs.readFileSync(path.join(__dirname,"stranica.js"),"utf8"));
 if(!res){ok("проверки страницы вернули ответ",false,"пусто")}
 else for(const l of res.split("\n")){if(l.startsWith("FAIL"))fails++;console.log(l)}
+}
+if(part==="shchelchki"){
 // темы: текст читается в каждой (4.5 — обычный текст, 3.5 — жирные пометки цветом акцента на его светлом фоне)
 const CON=`(()=>{const x=document.createElement("canvas").getContext("2d"),g=v=>{x.fillStyle="#000";x.fillStyle=getComputedStyle(document.documentElement).getPropertyValue("--"+v).trim();return x.fillStyle};
 const L=h=>{const c=[1,3,5].map(i=>parseInt(h.substr(i,2),16)/255).map(v=>v<=.03928?v/12.92:((v+.055)/1.055)**2.4);return .2126*c[0]+.7152*c[1]+.0722*c[2]};
@@ -182,7 +265,7 @@ await click("#editPlace");await C("Runtime.evaluate",{expression:"history.back()
 await C("Runtime.evaluate",{expression:"history.back()",userGesture:true});await W(500);ok("ещё Назад — уровень выше",await J(`document.querySelector("h1").innerText==="Дача"`));
 await click("#addPlace");await type("Ящик");await click("#pSave");await W(600);ok("новое место открылось",await J(`document.querySelector("h1").innerText==="Ящик"`));
 await C("Runtime.evaluate",{expression:"history.back()",userGesture:true});await W(500);ok("Назад из нового места — Дача",await J(`document.querySelector("h1").innerText==="Дача"&&!document.querySelector(".modal")`));
-await bezSeti();
+}
 ok("нет ошибок JS",!errs.length,errs);
 console.log(`\n${fails?"КРАСНОЕ: "+fails+" не прошло":"Всё прошло"}. Снимки: ${sp}`);
 clearTimeout(stop);ws.close();ch.kill();srv.close();process.exit(fails?1:0);

@@ -11,12 +11,13 @@ const DAY=864e5;
 /* ---------- data: Supabase tables, camelCase in the app, snake_case in the base ---------- */
 // sb — обёртка offline.js: запись сначала ложится на устройство, потом уходит в базу; без связи чтение — из последнего снимка
 const sb=OFF.client(o=>supabase.createClient(CONFIG.url,CONFIG.key,o),{...OFF_GDE,uid:()=>user&&user.id,say:t=>toast(t),reload:()=>load(true)});
-const TBL={places:"w_places",items:"w_items",rules:"w_rules"};
+const TBL={places:"w_places",items:"w_items",rules:"w_rules",kinds:"w_kinds"};
 const COLS=Object.keys(TBL);
 const FIELDS={
   places:["parentId","name","emoji","note","kit","order"],
-  items:["placeId","name","note","qty","checkOn"],
+  items:["placeId","name","note","qty","checkOn","packs","kind","lead"],
   rules:["name","words","need","order"],
+  kinds:["code","lead"],
 };
 const MAP={parentId:"parent_id",placeId:"place_id",checkOn:"check_on",order:"ord",taskId:"task_id",createdAt:"created_at",updatedAt:"updated_at"};
 const UNMAP=Object.fromEntries(Object.entries(MAP).map(([a,b])=>[b,a]));
@@ -31,7 +32,7 @@ function toRow(col,o){
   return r;
 }
 
-let S={places:{},items:{},rules:{}};
+let S={places:{},items:{},rules:{},kinds:{}};
 let user=null,loaded=false;
 
 const queues={};
@@ -42,7 +43,7 @@ const newId=()=>crypto.randomUUID();
 const done=r=>{if(r.error)throw r.error;return r};
 
 // srv — то, что точно сохранено (в базе или в очереди на устройстве): не сохранилось — экран возвращается к нему
-let srv={places:{},items:{},rules:{}};
+let srv={places:{},items:{},rules:{},kinds:{}};
 const pend={};
 let wseq=0;   // меняется при каждой записи: ответ load, начатый до неё, устарел
 function write(col,id,fn,ok){
@@ -80,6 +81,7 @@ async function all(t){
   const rows=[];
   for(;;){
     const r=await sb.from(t).select("*",{count:"exact"}).order("id").range(rows.length,rows.length+999);
+    if(r.error&&t==="w_kinds"&&/42P01|PGRST205/.test(r.error.code||""))return rows;   // 003_srok.sql ещё не запускали — виды со сроками по умолчанию
     if(r.error)throw r.error;
     rows.push(...r.data);
     if(!r.data.length||rows.length>=r.count)return rows;
@@ -222,15 +224,23 @@ function problems(){let n=0;for(const k of kits())for(const c of checkKit(k.id))
 function today(){const d=new Date();d.setHours(0,0,0,0);return d}
 function daysTo(s){if(!s)return null;const [y,m,d]=s.split("-").map(Number);return Math.round((new Date(y,m-1,d)-today())/DAY)}
 const fmtDate=s=>{if(!s)return"";const [y,m,d]=s.split("-");return `${d}.${m}.${y}`};
-function dateBadge(s){
-  const n=daysTo(s);if(n==null)return"";
-  if(n<0)return `<span class="badge b-late">истёк ${fmtDate(s)}</span>`;
-  if(n===0)return `<span class="badge b-late">сегодня</span>`;
-  if(n<=30)return `<span class="badge b-soon">через ${plural(n,"день","дня","дней")}</span>`;
-  return `<span class="badge b-date">${fmtDate(s)}</span>`;
+// вид вещи и день напоминания: своё у вещи → как у вида (w_kinds) → по умолчанию (vidy.js)
+const kindOf=i=>VIDY.kind(i.kind||"other");
+const kindRow=code=>Object.values(S.kinds).find(k=>k.code===code);
+const kindLead=code=>(kindRow(code)||{}).lead||VIDY.kind(code)[3];
+const remindOn=i=>VIDY.back(i.checkOn,i.lead||kindLead(i.kind||"other"));
+const isDue=i=>daysTo(remindOn(i))<=0;
+// красное — срок вышел, жёлтое — пора: день напоминания наступил, серое — дальше
+function dateBadge(i){
+  const n=daysTo(i.checkOn);if(n==null)return"";
+  const p=VIDY.packs(i)[0],s=VIDY.fmt(p);
+  if(n<0)return `<span class="badge b-late">истёк ${s}</span>`;
+  if(n===0)return `<span class="badge b-late">${p.m?s:"сегодня"}</span>`;
+  if(isDue(i))return `<span class="badge b-soon">${n<=30&&!p.m?"через "+plural(n,"день","дня","дней"):s}</span>`;
+  return `<span class="badge b-date">${s}</span>`;
 }
 const dated=()=>Object.values(S.items).filter(i=>i.checkOn).sort((a,b)=>a.checkOn.localeCompare(b.checkOn));
-const dueCount=()=>dated().filter(i=>daysTo(i.checkOn)<=0).length;
+const dueCount=()=>dated().filter(isDue).length;
 
 /* ---------- navigation (hash, so the phone's back button works) ---------- */
 let tab="places",cur="",query="";
@@ -295,10 +305,10 @@ function placeRow(p,search){
   const meta=[search&&exists(p.parentId)?esc(pathText(p.parentId)):"",n?plural(n,"вещь","вещи","вещей"):"пусто",k?plural(k,"место","места","мест")+" внутри":"",search&&p.note?hl(p.note):""].filter(Boolean).join(" · ");
   return `<button class="row" data-go="${p.id}"><span class="ic">${esc(p.emoji||"📦")}</span><span class="tx"><span class="nm">${hl(p.name)}</span><span class="meta">${meta}</span></span>${p.kit?`<span class="badge b-kit">тревожная</span>`:""}${chevron}</button>`;
 }
-function itemRow(i,withPath){
-  const q=+i.qty;
-  const meta=[withPath?esc(pathText(i.placeId)):"",i.note?hl(i.note):""].filter(Boolean).join(" · ");
-  return `<button class="row" data-item="${i.id}"><span class="tx"><span class="nm">${hl(i.name)}</span>${meta?`<span class="meta">${meta}</span>`:""}</span>${dateBadge(i.checkOn)}${q!==1?`<span class="qn">×${q}</span>`:""}</button>`;
+function itemRow(i,withPath,withRemind){
+  const q=+i.qty,more=VIDY.packs(i).slice(1).map(VIDY.fmt).join(", ");
+  const meta=[withPath?esc(pathText(i.placeId)):"",withRemind?"напомнит "+fmtDate(remindOn(i)):"",more?"ещё "+more:"",i.note?hl(i.note):""].filter(Boolean).join(" · ");
+  return `<button class="row" data-item="${i.id}"><span class="kico" title="${kindOf(i)[2]}">${kindOf(i)[1]}</span><span class="tx"><span class="nm">${hl(i.name)}</span>${meta?`<span class="meta">${meta}</span>`:""}</span>${dateBadge(i)}${q!==1?`<span class="qn">×${q}</span>`:""}</button>`;
 }
 const tokens=s=>norm(s).split(" ").filter(Boolean);
 // подсветка найденных слов: каждое слово запроса, где бы ни стояло
@@ -337,13 +347,15 @@ function renderPlaces(){
     h+=`<div class="btns"><button class="btn" id="addPlace">+ ${cur?"Место внутри":"Место"}</button></div></section>`;
   }
   if(cur){
-    h+=`<section class="sec"><h2>Вещи ${its.length?`<span class="n">${its.length}</span>`:""}</h2>`;
-    if(its.length)h+=`<div class="list ilist">${its.map(i=>itemRow(i)).join("")}</div>`;
+    const byKind=ls.get("sort","kind")==="kind";
+    h+=`<section class="sec"><h2>Вещи ${its.length?`<span class="n">${its.length}</span>`:""}${its.length>1?`<button class="sortb" id="sort">${byKind?"По видам":"По алфавиту"}</button>`:""}</h2>`;
+    if(its.length)h+=`<div class="list ilist">${byKind?groups(its):its.map(i=>itemRow(i)).join("")}</div>`;
     if(p)h+=`<form class="add" id="quick"><input id="quickName" placeholder="Добавить вещь сюда…" autocomplete="off" enterkeyhint="done" data-place="${cur}" value="${esc(drafts[cur]||"")}"><button class="btn pri" type="submit" aria-label="Добавить">＋</button></form>`;
     else if(!its.length)h+=`<div class="empty">Здесь ничего нет.</div>`;
     h+=`</section>`;
   }
   main.innerHTML=h;wire();
+  const so=$("#sort");if(so)so.onclick=()=>{ls.set("sort",ls.get("sort","kind")==="kind"?"abc":"kind");render()};
   const ep=$("#editPlace");if(ep)ep.onclick=()=>placeModal(cur);
   const ap=$("#addPlace");if(ap)ap.onclick=()=>placeModal(null,cur);
   const qf=$("#quick");
@@ -356,10 +368,15 @@ function renderPlaces(){
       if(!r.name){toast("Впиши название вещи");inp.focus();return}
       if(r.qty>MAXQ){toast("Количество — не больше "+MAXQ_T);inp.focus();return}
       setDraft(pid,"");
-      put("items",newId(),{name:r.name,qty:r.qty,placeId:pid,note:"",checkOn:null}).then(ok=>{if(!ok&&!drafts[pid]){setDraft(pid,v);render()}});
+      put("items",newId(),{name:r.name,qty:r.qty,placeId:pid,note:"",checkOn:null,kind:VIDY.guess(r.name)}).then(ok=>{if(!ok&&!drafts[pid]){setDraft(pid,v);render()}});
       setTimeout(()=>{const i=$("#quickName");if(i)i.focus()},0);
     };
   }
+}
+// вещи места по видам, в порядке списка видов; вид один на всех — без заголовка
+function groups(its){
+  const g=VIDY.KINDS.map(k=>[k,its.filter(i=>kindOf(i)===k)]).filter(x=>x[1].length);
+  return g.map(([k,a])=>(g.length>1?`<div class="gh">${k[2]} <span class="n">${a.length}</span></div>`:"")+a.map(i=>itemRow(i)).join("")).join("");
 }
 const MAXQ=999999,MAXQ_T="999 999";
 // «Мышка ×2», «Мышка x2», «Мышка 2 шт»
@@ -423,10 +440,9 @@ function renderCheck(){
 }
 
 function renderDates(){
-  const its=dated();
-  let h=``;
-  h+=its.length?`<div class="list ilist">${its.map(i=>itemRow(i,true)).join("")}</div>`:`<div class="empty"><b>Сроков пока нет</b></div>`;
-  main.innerHTML=h;wire();
+  const its=dated(),now=its.filter(isDue),next=its.filter(i=>!isDue(i)).sort((a,b)=>remindOn(a).localeCompare(remindOn(b)));
+  const sec=(t,a,r)=>a.length?`<section class="sec"><h2>${t} <span class="n">${a.length}</span></h2><div class="list ilist">${a.map(i=>itemRow(i,true,r)).join("")}</div></section>`:"";
+  main.innerHTML=sec("Пора",now)+sec("Дальше",next,true)||`<div class="empty"><b>Сроков пока нет</b></div>`;wire();
 }
 
 /* ---------- editors ---------- */
@@ -439,8 +455,10 @@ const HELP=[
   ["Без интернета","Приложение открывается и показывает то, что загрузилось в последний раз. Можно добавлять, менять, перекладывать и удалять вещи, места и правила: всё хранится на этом устройстве, даже если закрыть приложение. Внизу видно «Нет связи · отправлю позже: 3». Связь вернулась — при открытом приложении само отправится; если оно закрыто — придёт уведомление «Есть неотправленные записи о вещах», открой его (разрешить: ⚙ → «Напоминать о неотправленном»). Нажми на пометку, чтобы проверить связь сразу. Одно и то же меняли на двух устройствах — останется более поздняя правка. Удалила вещь без связи, а на другом устройстве её потом правили — вещь останется. Памятка о сроке появится в «Задачах», когда изменения отправятся. Только с интернетом: первый вход, загрузка из файла, выход, запоминание темы в аккаунте. В самый первый раз приложение нужно открыть со связью."],
   ["Поиск","Строка поиска вверху находит вещи и места — по названию и по заметке. Слов может быть несколько, в любом порядке и не целиком: «телефон зарядк» найдёт «Зарядка для телефона». Найденное подсвечено."],
   ["Тревожные сумки","Открой сумку → ✎ → галочка «Тревожная сумка». На вкладке «Проверка» добавь правила — что обязательно должно быть, например «Зарядка для телефона», нужно 1. Правило — одно на все тревожные сумки. «Узнавать по словам в названии вещи»: можно начало слова («зарядк» найдёт и «зарядка», и «зарядку»); через пробел — нужны все слова сразу, в любом порядке («провод hdmi»), через запятую — подойдёт любой вариант («usb-c, type-c»). У нового правила слова подставляются из названия сами — все, кроме «для», «от» и похожих; лишнее сотри. Первый щелчок в поле выделяет подставленное целиком: начнёшь печатать — оно заменится, щёлкни ещё раз — допишешь к нему. «Сейчас подходят» показывает, какие вещи найдутся. ✓ — сколько нужно, ✕ — не хватает, ! — лишнее: больше нормы, надо переложить. Сумка внутри сумки проверяется отдельно. «Не хватает всего» наверху — то же самое одним списком на все сумки: сколько штук докупить всего и в какие сумки; 📋 копирует его текстом («Батарейка — 7»)."],
-  ["Числа на вкладках","У «Проверки» — сколько всего поправить в тревожных сумках: и нехватка, и лишнее. У «Сроков» — у скольких вещей срок сегодня или уже истёк. На «Сроках» красное — истёк или сегодня, жёлтое — осталось 30 дней и меньше, серое — дальше."],
-  ["Сроки","Поставь у вещи (корм, продукты, лекарства) дату «Годен до» — в «Задачах» сама появится памятка «Заменить: …» (доска 📌 → «Памятки»), в этот день она встанет в «Пора». Заменила — отметь ✓ там и впиши новый срок, он появится и здесь; без нового срока дата у вещи снимется. Поменяешь дату здесь — памятка переедет; снимешь дату или удалишь вещь — памятка уйдёт. Удалишь памятку — дата здесь снимется, вещь останется. Загрузка «заменить всё» стирает историю замен."],
+  ["Числа на вкладках","У «Проверки» — сколько всего поправить в тревожных сумках: и нехватка, и лишнее. У «Сроков» — о скольких вещах пора напомнить. На «Сроках» красное — истёк или сегодня, жёлтое — день напоминания наступил, серое — дальше."],
+  ["Сроки","Поставь у вещи (корм, продукты, лекарства) дату «Годен до» — в «Задачах» сама появится памятка «Заменить: …, срок …» (доска 📌 → «Памятки»). В «Пора» она встанет заранее — в день, который виден справа от «Напомнить»; за сколько — у каждой вещи своё или как у её вида. Заменила — отметь ✓ там и впиши новый срок, он появится и здесь; без нового срока дата у вещи снимется. Поменяешь дату здесь — памятка переедет; снимешь дату или удалишь вещь — памятка уйдёт. Удалишь памятку — дата здесь снимется, вещь останется. Загрузка «заменить всё» стирает историю замен."],
+  ["Срок только месяцем и пачки","На упаковке только месяц — нажми «месяц» рядом с датой; срок считается с 1-го числа. У пачек одного продукта разные сроки — «＋ ещё срок»: у каждой своя дата и сколько таких штук, а «Сколько штук» считается само. Памятка одна — про ближайший срок. Отметила ✓ в «Задачах» и вписала новый срок — он встанет вместо ближайшего. Без нового срока эта пачка уйдёт из вещи вместе со своими штуками, а памятка перейдёт на следующую."],
+  ["Виды вещей","Значок слева — вид: еда, лекарства, гигиена и другие. У новой вещи он подставляется по названию, поменять — в окне вещи. В месте вещи стоят по видам; кнопка «По видам» справа переключает на алфавит и обратно, выбор помнит это устройство. За сколько напоминать о сроке у каждого вида: ⚙ → «За сколько напоминать». Поменяешь — памятки переедут, кроме вещей со своим «Напомнить» и тех, что ты отложила в «Задачах»."],
   ["Тема","⚙ → «Тема»: кружки — цвета приложения. Кофейная — родная: днём светлая, ночью тёмная, как настроен телефон. Шалфей, Синяя и Фиолетовая ночь — те же, что в «Желаниях». Тема запоминается в аккаунте, поэтому на телефоне и компьютере она одна; в других приложениях можно выбрать свою."],
   ["Загрузка из файла","Надиктуй Claude, что где лежит (места, вещи, правила), — он подготовит файл, а ты загрузишь его через ⚙ → «Загрузить из файла». Места с тем же путём не задвоятся, а вещи с тем же названием в том же месте пропустятся. Аккаунт тот же, что в «Задачах»."],
   ["Ошибки","Если что-то сломалось, программа сама записывает это на устройство: «Ошибки: N» внизу этой справки. Там время и место сбоя, отказы базы и когда не было связи. «Скопировать» — и прислать Claude. Названий вещей и мест, почты и паролей в журнале нет. Хранится 30 последних ошибок за 30 дней, у каждого устройства свои; одинаковые складываются в одну строку «×2». Программа не открылась совсем — внизу пустого экрана появится полоска «Программа не запустилась» с той же кнопкой."],
@@ -554,23 +572,63 @@ function placeOptions(sel,exclude){
 }
 
 function itemModal(id,placeDefault,typed){
-  const was=id?S.items[id]:{name:"",qty:1,placeId:placeDefault||"",note:"",checkOn:null};
+  const was=id?S.items[id]:{name:"",qty:1,placeId:placeDefault||"",note:"",checkOn:null,packs:null,kind:null,lead:null};
   if(!was)return;
   const it=Object.assign({},was,typed);
+  const pk=VIDY.packs(it).map(p=>({...p,n:+p.n||1}));if(!pk.length)pk.push({on:"",n:1});
   openModal(`<h2>${id?"Вещь":"Новая вещь"}</h2>
     <div class="fld"><label for="iName">Название</label><input id="iName" value="${esc(it.name)}" autocomplete="off"></div>
     <div class="grid2">
+      <div class="fld"><label for="iKind">Вид</label><select id="iKind">${VIDY.KINDS.map(k=>`<option value="${k[0]}"${k[0]===(it.kind||(id?VIDY.guess(it.name):"other"))?" selected":""}>${k[1]} ${k[2]}</option>`).join("")}</select></div>
       <div class="fld"><label for="iQty">Сколько штук</label><input id="iQty" type="number" min="0" max="${MAXQ}" step="1" inputmode="numeric" value="${+it.qty||0}"></div>
-      <div class="fld"><label for="iDate">Годен до</label><input id="iDate" type="date" value="${esc(it.checkOn||"")}"></div>
     </div>
+    <div class="fld"><span class="lbrow"><label for="iDate">Годен до</label><button type="button" id="iMore">＋ ещё срок</button></span><div class="packs" id="iPacks"></div></div>
+    <div class="fld"><span class="lbrow"><label for="iLead">Напомнить</label><span class="val" id="iWhen"></span></span><select id="iLead"><option value=""></option>${VIDY.LEADS.map(l=>`<option value="${l[0]}"${l[0]===it.lead?" selected":""}>${l[1]}</option>`).join("")}</select></div>
     <div class="fld"><label for="iPlace">Где лежит</label><select id="iPlace"><option value="">— Без места —</option>${placeOptions(exists(it.placeId)?it.placeId:"")}</select></div>
     <div class="fld"><label for="iNote">Заметка</label><textarea id="iNote" placeholder="Например: белый, на 2 метра">${esc(it.note||"")}</textarea></div>
     <div class="mact">${id?`<button class="btn danger left" id="iDel" aria-label="Удалить">🗑</button>`:""}<button class="btn" data-close>Отмена</button><button class="btn pri" id="iSave">Сохранить</button></div>`,m=>{
     const q=s=>m.querySelector(s);
     m.typed=typed;
+    const kind=q("#iKind"),lead=q("#iLead"),qty=q("#iQty");
+    const when=()=>{
+      lead.options[0].textContent="Как у вида: "+VIDY.leadName(kindLead(kind.value)).toLowerCase();
+      const on=VIDY.pack(pk).checkOn;q("#iWhen").textContent=on?fmtDate(VIDY.back(on,lead.value||kindLead(kind.value))):"";
+    };
+    // строка на пачку: срок (день или только месяц), сколько штук, убрать. Пачка одна — штуки в поле «Сколько штук»
+    const drawPacks=()=>{
+      const many=pk.length>1;
+      q("#iPacks").innerHTML=pk.map((p,n)=>`<div class="pk" data-n="${n}"><input ${n?`aria-label="Годен до, пачка ${n+1}"`:`id="iDate"`} type="${p.m?"month":"date"}" value="${p.m?p.on.slice(0,7):p.on}" min="2000-01${p.m?"":"-01"}" max="2099-12${p.m?"":"-31"}"${many?" required":""}>
+        <span class="seg" role="group" aria-label="Срок известен"><button type="button" data-m="" aria-pressed="${!p.m}">день</button><button type="button" data-m="1" aria-pressed="${!!p.m}">месяц</button></span>
+        <input class="pq" type="number" min="1" max="${MAXQ}" step="1" inputmode="numeric" aria-label="Сколько штук с этим сроком" value="${p.n}"${many?"":" disabled"}><button type="button" class="x" aria-label="Убрать срок"${many||p.on?"":" disabled"}>✕</button></div>`).join("");
+      qty.disabled=many;sum();when();
+    };
+    const sum=()=>{if(pk.length>1)qty.value=pk.reduce((s,p)=>s+p.n,0)};
+    const row=e=>pk[e.target.closest(".pk").dataset.n];
+    q("#iPacks").oninput=e=>{
+      const p=row(e);
+      if(e.target.matches(".pq")){p.n=Math.max(1,Math.round(+e.target.value||1));sum()}
+      else{p.on=e.target.value?e.target.value+(p.m?"-01":""):"";const x=e.target.closest(".pk").querySelector(".x");x.disabled=pk.length<2&&!p.on;when()}
+    };
+    q("#iPacks").onclick=e=>{
+      const b=e.target.closest("button");if(!b)return;const p=row(e);
+      if(b.matches(".x")){if(pk.length>1)pk.splice(pk.indexOf(p),1);else p.on="";}
+      else if(b.dataset.m===(p.m?"1":""))return;
+      else if(b.dataset.m){p.m=1;if(p.on)p.on=p.on.slice(0,8)+"01"}else delete p.m;
+      drawPacks();
+    };
+    q("#iMore").onclick=()=>{
+      if(pk.length===1)pk[0].n=Math.max(1,Math.round(+qty.value||1));
+      const big=pk.find(p=>p.n>1);if(big)big.n--;   // было «3 шт» — отделяем от них одну, а не добавляем четвёртую
+      pk.push({on:"",n:1,...(pk[pk.length-1].m?{m:1}:{})});drawPacks();
+      const l=q("#iPacks").lastElementChild;l.scrollIntoView({block:"nearest"});l.querySelector("input").focus();
+    };
+    // у новой вещи вид подставляется по названию, пока его не выбрали
+    kind.onchange=()=>{kind.dataset.touched="1";when()};lead.onchange=when;
+    q("#iName").oninput=()=>{if(!id&&!typed&&!kind.dataset.touched){kind.value=VIDY.guess(q("#iName").value);when()}};
+    drawPacks();
     wireSave(m,q("#iSave"),q("#iName"),name=>{
       if(gone("items",id))return;
-      const data={name,qty:Math.max(0,Math.round(+q("#iQty").value||0)),placeId:q("#iPlace").value||null,note:q("#iNote").value.trim(),checkOn:q("#iDate").value||null};
+      const data={name,qty:Math.max(0,Math.round(+qty.value||0)),placeId:q("#iPlace").value||null,note:q("#iNote").value.trim(),...VIDY.pack(pk),kind:kind.value,lead:lead.value||null};
       closeModal();
       (id?patch("items",id,diff(was,data)):put("items",newId(),data)).then(ok=>reopen(ok,()=>itemModal(id,placeDefault,data)));
     });
@@ -673,6 +731,7 @@ function settingsModal(){
   openModal(`<h2>Настройки</h2>
     <p class="meta" style="margin:0">Ты вошла как <b>${esc(user&&user.email)}</b></p>
     <div class="fld"><span class="lb">Тема</span>${Themes.picker()}</div>
+    <div class="fld"><span class="lb">Виды вещей</span><button class="btn" id="kinds" style="align-self:flex-start">📅 За сколько напоминать</button></div>
     <div class="fld"><span class="lb">Загрузить из файла</span>
       <button class="btn" id="imp" style="align-self:flex-start" >📁 Выбрать файл</button>
 </div>
@@ -688,6 +747,7 @@ function settingsModal(){
       m2.querySelector("#impAdd").onclick=()=>{closeModal();pick("add")};
       m2.querySelector("#impRep").onclick=()=>{closeModal();pick("replace")};
     })};
+    q("#kinds").onclick=()=>kindsModal();
     q("#exp").onclick=exportFile;tellWire(m);
     Themes.wire(m,sb,()=>toast("Не удалось сохранить тему в аккаунте: нет связи. На этом устройстве она останется"));
     q("#out").onclick=async()=>{
@@ -696,6 +756,17 @@ function settingsModal(){
       if(n&&await ask(`Не отправлено изменений: ${n}. Они останутся на этом устройстве до следующего входа. Выйти?`,[{v:null,label:"Остаться"},{v:"yes",label:"Выйти",cls:"danger"}])!=="yes")return;
       closeModal();sb.auth.signOut();
     };
+  });
+}
+function kindsModal(typed){
+  openModal(`<h2>Виды и напоминания</h2><div class="list klist">${VIDY.KINDS.map(([c,ic,name])=>`<label class="krow"><span class="kico">${ic}</span><span class="tx nm">${name}</span><select data-kind="${c}">${VIDY.LEADS.map(l=>`<option value="${l[0]}"${l[0]===(typed&&typed[c]||kindLead(c))?" selected":""}>${l[1]}</option>`).join("")}</select></label>`).join("")}</div>
+    <div class="mact"><button class="btn" data-close>Отмена</button><button class="btn pri" id="kSave">Сохранить</button></div>`,m=>{
+    m.typed=typed;
+    wireSave(m,m.querySelector("#kSave"),{value:"виды"},()=>{
+      const now=Object.fromEntries([...m.querySelectorAll("[data-kind]")].map(s=>[s.dataset.kind,s.value])),ch=Object.keys(now).filter(c=>now[c]!==kindLead(c));
+      closeModal();
+      Promise.all(ch.map(c=>{const r=kindRow(c);return r?patch("kinds",r.id,{lead:now[c]}):put("kinds",newId(),{code:c,lead:now[c]})})).then(ok=>reopen(ok.every(Boolean),()=>kindsModal(now)));
+    });
   });
 }
 let importMode="add";
@@ -738,7 +809,10 @@ async function importData(d,mode){
     const pid=ensure(splitPath(i.place));const k=(pid||"")+"|"+norm(name);
     if(have.has(k))continue;have.add(k);
     const row={id:newId(),place_id:pid,name,qty:Number.isFinite(+i.qty)&&i.qty!==""&&i.qty!=null?Math.min(MAXQ,Math.max(0,Math.round(+i.qty))):1,note:i.note?String(i.note):null};
-    if(i.check_on||i.checkOn)row.check_on=String(i.check_on||i.checkOn).slice(0,10);
+    const ps=[].concat(i.packs&&i.packs.length?i.packs:i.check_on||i.checkOn||[]).map(VIDY.parse).filter(Boolean),pk=VIDY.pack(ps);
+    if(pk.checkOn){row.check_on=pk.checkOn;if(pk.packs)row.packs=pk.packs;if(ps.length>1)row.qty=ps.reduce((s,p)=>s+p.n,0)}
+    row.kind=(VIDY.KINDS.find(k=>k[0]===i.kind||norm(k[2])===norm(i.kind))||[VIDY.guess(name)])[0];
+    if(VIDY.LEADS.some(l=>l[0]===i.lead))row.lead=i.lead;
     items.push(row);
   }
   let nPlaces=0;
@@ -747,13 +821,15 @@ async function importData(d,mode){
   const haveR=new Set(Object.values(base.rules).map(r=>norm(r.name)));
   const rs=(d.rules||[]).filter(r=>r&&r.name&&!haveR.has(norm(r.name))).map((r,n)=>({id:newId(),name:String(r.name),words:[].concat(r.words||autoWord(r.name)).map(String),need:Math.min(MAXQ,Math.max(1,Math.round(+r.need||1))),ord:Object.keys(base.rules).length+n}));
   if(rs.length)done(await sb.from(TBL.rules).insert(rs,{defaultToNull:false}));
+  for(const k of d.kinds||[]){const r=Object.values(base.kinds).find(x=>x.code===k.code);if(r&&r.lead!==k.lead&&VIDY.LEADS.some(l=>l[0]===k.lead))done(await sb.from(TBL.kinds).update({lead:k.lead}).eq("id",r.id))}
   return {places:nPlaces,items:items.length,rules:rs.length};
 }
 function exportFile(){
   const d={
     places:places().map(p=>({path:pathText(p.id).replace(/ › /g," / "),emoji:p.emoji||"",kit:!!p.kit,note:p.note||""})).sort((a,b)=>a.path.localeCompare(b.path,"ru")),
-    items:Object.values(S.items).map(i=>({name:i.name,place:exists(i.placeId)?pathText(i.placeId).replace(/ › /g," / "):"",qty:+i.qty,note:i.note||"",check_on:i.checkOn||""})),
+    items:Object.values(S.items).map(i=>({name:i.name,place:exists(i.placeId)?pathText(i.placeId).replace(/ › /g," / "):"",qty:+i.qty,note:i.note||"",check_on:i.checkOn||"",...(i.packs?{packs:i.packs}:{}),kind:i.kind||"other",...(i.lead?{lead:i.lead}:{})})),
     rules:rules().map(r=>({name:r.name,words:r.words||[],need:+r.need||1})),
+    kinds:VIDY.KINDS.map(k=>({code:k[0],lead:kindLead(k[0])})),
   };
   const a=document.createElement("a");
   a.href=URL.createObjectURL(new Blob([JSON.stringify(d,null,1)],{type:"application/json"}));

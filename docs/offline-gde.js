@@ -2,9 +2,9 @@
 // uid, say и reload добавляет app.js. Время правки в базе — supabase/002_offline.sql.
 const OFF_GDE = {
   store: 'gde-offline', url: CONFIG.url, key: CONFIG.key,          // хранилище своё: все приложения на одном адресе
-  tables: ['w_places', 'w_items', 'w_rules'],                      // на них накладывается очередь
-  queue: { w_places: ['insert', 'update', 'delete'], w_items: ['insert', 'update', 'delete'], w_rules: ['insert', 'update', 'delete'] },
-  byId: ['w_places', 'w_items', 'w_rules'],                        // правки — построчно, со сравнением
+  tables: ['w_places', 'w_items', 'w_rules', 'w_kinds'],                      // на них накладывается очередь
+  queue: { w_places: ['insert', 'update', 'delete'], w_items: ['insert', 'update', 'delete'], w_rules: ['insert', 'update', 'delete'], w_kinds: ['insert', 'update'] },
+  byId: ['w_places', 'w_items', 'w_rules', 'w_kinds'],                        // правки — построчно, со сравнением
   links: ['parent_id', 'place_id'],                                // вещь ждёт, пока отправится её место
   defaults: { w_places: { kit: false, ord: 0 }, w_items: { qty: 1 }, w_rules: { words: [], need: 1, ord: 0 } },
   touch: (table, was, row) => row,
