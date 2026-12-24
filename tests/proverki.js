@@ -98,6 +98,7 @@ async function bezSeti(){
   // изменения с другого устройства приходят, пока есть неотправленное
   await load(P(3));await net(false);await click(txtBtn("[data-item]","HDMI"));await J(`document.querySelector("#iNote").value="моё"`);await click("#iSave");
   await J(`__live.w_items({eventType:"UPDATE",new:{...__db.w_items.find(i=>i.id==="${I(102)}"),qty:5}})`);await W(200);ok("чужое изменение не затирает неотправленное",/моё/.test(await txt()),await txt());
+  await click("#net-chip");await W(500);ok("нажала на «Нет связи» — ответ",/Можно записывать/.test(await J(`(document.querySelector(".toast")||{}).innerText||""`)));
   // честные отказы
   await click("#gear");await click("#out");ok("выйти без связи нельзя — сказано",/выйти можно только с интернетом/.test(await J(`document.querySelector(".toast").innerText`)));await key("Escape");
   await J(`(()=>{const d=new DataTransfer();d.items.add(new File(['{"items":[{"name":"Из файла"}]}'],"a.json"));const f=document.querySelector("#import-file");f.files=d.files;f.dispatchEvent(new Event("change"))})()`);await W(500);
