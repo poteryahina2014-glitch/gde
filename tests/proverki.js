@@ -2,12 +2,12 @@
 // Невидимый Chrome (или Edge) открывает docs/test-mock.html — настоящая страница с поддельной базой в памяти, без входа.
 // Сначала stranica.js (проверки внутри страницы), потом настоящие щелчки и клавиши через DevTools — на телефоне 375 и ПК 1200.
 // Запуск:  node tests/proverki.js        Ответ: 0 — всё прошло, 1 — есть FAIL, 2 — не запустилось или не уложилось в 6 минут.
-// Четыре части идут одновременно, каждая в своём Chrome; одна: node tests/proverki.js stranica|shchelchki|sroki|bezseti
+// Пять частей идут одновременно, каждая в своём Chrome; одна: node tests/proverki.js stranica|shchelchki|sroki|bezseti|dvizhenie
 // Снимки экрана — во временной папке, путь — в конце вывода.
 const http=require("http"),fs=require("fs"),path=require("path"),os=require("os"),{spawn}=require("child_process");
 const docs=path.join(__dirname,"..","docs"),sp=fs.mkdtempSync(path.join(os.tmpdir(),"gde-proverki-"));
 let fails=0;
-const PARTS=["stranica","shchelchki","sroki","bezseti"],part=process.argv[2];
+const PARTS=["stranica","shchelchki","sroki","bezseti","dvizhenie"],part=process.argv[2];
 if(!part){   // все части сразу; вывод — по порядку, целиком
   Promise.all(PARTS.map(p=>new Promise(r=>{let o="";const c=spawn(process.execPath,[__filename,p]);c.stdout.on("data",d=>o+=d);c.stderr.on("data",d=>o+=d);c.on("close",k=>r([p,k,o]))})))
     .then(rs=>{for(const [p,,o] of rs)console.log("### "+p+"\n"+o);const bad=rs.filter(r=>r[1]);console.log(bad.length?"КРАСНОЕ: "+bad.map(r=>r[0]).join(", "):"Все части прошли");process.exit(bad.length?Math.max(...bad.map(r=>r[1])):0)});
@@ -112,6 +112,52 @@ async function bezSeti(){
   await J(`__offline=true`);await reopen();ok("первый раз без связи — честно",/Первый раз нужен интернет/.test(await txt()),await txt());
   await J(`localStorage.removeItem("sb-mock-auth-token")`);
 }
+// плавность (motion.js): эффекты идут, нажатий не держат, следов не оставляют, при выключенной анимации движения нет
+async function dvizhenie(){
+  console.log("== плавность");
+  // что двигается сразу после действия: классы элементов с идущей анимацией (не transition от нажатия)
+  const run=(act,wait=60)=>J(`(async()=>{${act};await new Promise(r=>setTimeout(r,${wait}));return document.getAnimations().filter(a=>!(a instanceof CSSTransition)&&a.playState==="running").map(a=>a.effect.target.id||a.effect.target.className)})()`);
+  const left=()=>J(`document.querySelectorAll(".slider,.melt,.leaving,.flying,.moving").length+document.getAnimations().filter(a=>a.playState==="running").length`);
+  const clean=async n=>{await W(450);ok(n+": следов не осталось",await left()===0,await left())};
+  const q=s=>`document.querySelector(${JSON.stringify(s)})`,hit=(a,b)=>a.some(x=>x.split(" ").includes(b));
+  const media=v=>C("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:v}]});
+  for(const [w,h,m] of [[375,760,true],[1280,800,false]]){
+    await size(w,h,m);await load();let a;
+    a=await run(m?`${q('.tabs [data-tab="check"]')}.click()`:`${q('[data-side-tab="check"]')}.click()`);
+    ok(w+": вкладка — выделение едет, экран въезжает",hit(a,"slider")&&hit(a,"main"),a);
+    ok(w+": въезжает — вбок не вылезает",await J(`document.documentElement.scrollWidth<=innerWidth`));await clean(w+" вкладка");
+    await load(P(1));a=await run(`${q('#main .row[data-go]')}.click()`);ok(w+": место — значок летит в заголовок",hit(a,"flying")&&hit(a,"main"),a);
+    await clean(w+" место");ok(w+": значок на месте",await J(`getComputedStyle(${q(".ptitle .em")}).opacity==="1"`));
+    await load(P(4));await J(`__db.w_items.forEach(i=>i.kind=/Зарядка/.test(i.name)?"tech":"food");document.dispatchEvent(new Event("visibilitychange"))`);await W(500);
+    a=await run(`${q("#sort")}.click()`);ok(w+": сортировка — вещи переезжают",a.filter(x=>x==="row").length>1,a);await clean(w+" сортировка");
+    a=await run(`${txtBtn("#main [data-item]","Зарядка")}.click()`);ok(w+": окно вещи открывается из значка",hit(a,"modal")&&await J(`${q("#modalRoot .modal")}.style.transformOrigin!==""`),a);
+    await W(400);a=await run(`${q('.pk [data-m="1"]')}.click()`);ok(w+": «день/месяц» — выделение едет",hit(a,"slider"),a);await clean(w+" день/месяц");
+    await J(`${q('.pk [data-m=""]')}.click()`);await W(300);
+    a=await run(`document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"}))`,30);ok(w+": окно уходит, но уже не мешает",hit(a,"leaving")&&await J(`!${q("#modalRoot .modal")}&&!document.elementFromPoint(innerWidth/2,innerHeight/2).closest(".leaving")`),a);await clean(w+" окно");
+    // удаление: строка тает, сообщений об ошибке нет
+    await click(txtBtn("#main [data-item]","Консервы"));await click("#iDel");await W(900);
+    a=await run(`[...document.querySelectorAll(".ask .btn")].pop().click()`);ok(w+": удалённая вещь тает",a.some(x=>/melt/.test(x)),a);await clean(w+" удаление");ok(w+": вещь удалена",!await has("Консервы"));
+    // быстрые действия подряд: последнее побеждает
+    await load();await J(`(async()=>{const t=n=>${m?'document.querySelector(`.tabs [data-tab="${n}"]`)':'document.querySelector(`[data-side-tab="${n}"]`)'}.click();for(const n of ["check","dates","places","check","dates"]){t(n);await new Promise(r=>setTimeout(r,45))}})()`);
+    await clean(w+" вкладки подряд");ok(w+": открыта последняя вкладка",await J(`location.hash==="#t=dates"&&/Пора/.test(document.querySelector("#main").innerText)`));
+    // настоящее нажатие посреди въезда и у самого края строки (кнопка в это время сжата)
+    await load(P(4));const p=await J(`(()=>{const e=${q("#main [data-item]")};e.scrollIntoView({block:"center"});const r=e.getBoundingClientRect();return [r.left+2,r.top+r.height/2]})()`);
+    await C("Input.dispatchMouseEvent",{type:"mousePressed",x:p[0],y:p[1],button:"left",clickCount:1});await W(160);await C("Input.dispatchMouseEvent",{type:"mouseReleased",x:p[0],y:p[1],button:"left",clickCount:1});await W(100);
+    ok(w+": нажатие у края строки сработало",await J(`!!${q("#modalRoot .modal")}`));await key("Escape");
+    await J(`location.hash="t=dates"`);await W(50);const c=await J(`(()=>{const r=${q("#main [data-item]")}.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()`);await tap(...c);await W(100);
+    ok(w+": нажатие посреди въезда сработало",await J(`!!${q("#modalRoot .modal")}`));await key("Escape");
+    // поиск: пока набирают, экран не двигается
+    await click("#q");await type("зар");await W(300);await type("яд");a=await run(``,20);ok(w+": при наборе в поиске движения нет",!a.length,a);
+    // анимация в системе выключена
+    await media("reduce");await load();a=await run(`${q('.tabs [data-tab="check"]')}.click()`,40);await J(`${q("#gear")}.click()`);a=a.concat(await run(`document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"}))`,20));
+    ok(w+": анимация выключена — движения нет",!a.length&&await left()===0,[a,await left()]);await media("no-preference");
+  }
+  // motion.js не загрузился или сломался — вещи всё равно записываются
+  await C("Network.enable");await C("Network.setBlockedURLs",{urls:["*motion.js*"]});await size(375,760,true);await load(P(3));
+  await click("#quickName");await type("Без движения");await key("Enter");ok("без motion.js вещь добавилась",await has("Без движения"));
+  await C("Network.setBlockedURLs",{urls:[]});await load(P(3));await J(`Element.prototype.animate=()=>{throw new Error("проба")}`);
+  await click("#quickName");await type("При сбое");await key("Enter");ok("сбой в движении не мешает записи",await has("При сбое")&&await J(`/При сбое/.test(document.querySelector("#main").innerText)`));
+}
 // срок пачек, месяц, «Напомнить», виды
 async function sroki(){
   const it=n=>J(`__db.w_items.find(i=>i.name===${JSON.stringify(n)})`),txt=()=>J(`document.querySelector("#main").innerText`);
@@ -190,6 +236,7 @@ async function sroki(){
 }
 if(part==="sroki"){await size(375,760,true);await load();await sroki()}
 if(part==="bezseti")await bezSeti();
+if(part==="dvizhenie")await dvizhenie();
 if(part==="stranica"){
 // проверки внутри страницы
 await size(1200,850,false);await load();

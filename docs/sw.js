@@ -1,8 +1,8 @@
 // Нужен, чтобы приложение устанавливалось на телефон и открывалось без интернета (данные хранит offline.js).
 // Свои файлы — сначала из сети, мимо кэша браузера (GitHub Pages кэширует на 10 минут), без сети — из кэша.
 // Запросы к Supabase не трогаем.
-const CACHE = 'gde-v5';
-const SHELL = ['./', 'index.html', 'style.css', 'errlog.js', 'themes.js', 'app.js', 'config.js', 'offline.js', 'offline-gde.js', 'vidy.js', 'version.js', 'manifest.json', 'icons/icon-192.png',
+const CACHE = 'gde-v6';
+const SHELL = ['./', 'index.html', 'style.css', 'motion.css', 'errlog.js', 'themes.js', 'app.js', 'config.js', 'offline.js', 'offline-gde.js', 'vidy.js', 'motion.js', 'version.js', 'manifest.json', 'icons/icon-192.png',
   'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.76.1/dist/umd/supabase.js'];
 
 self.addEventListener('install', e => {

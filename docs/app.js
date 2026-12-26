@@ -7,6 +7,8 @@ const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const ls={get(k,d){try{const v=localStorage.getItem("gde:"+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem("gde:"+k,JSON.stringify(v))}catch(e){}}};
 const norm=s=>String(s||"").toLowerCase().replace(/ё/g,"е").replace(/\s+/g," ").trim();
 const DAY=864e5;
+// плавность — motion.js; не загрузилась — всё работает без неё
+if(!window.MO){const no=()=>{};window.MO={before:no,after:no,opened:no,closed:no,asked:no,toastIn:no,toastOut:el=>el.remove()}}
 
 /* ---------- data: Supabase tables, camelCase in the app, snake_case in the base ---------- */
 // sb — обёртка offline.js: запись сначала ложится на устройство, потом уходит в базу; без связи чтение — из последнего снимка
@@ -271,6 +273,12 @@ document.addEventListener("mouseover",e=>{const b=e.target.closest&&e.target.clo
 const chevron=`<svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="m9 6 6 6-6 6"/></svg>`;
 function render(){
   if(!user||!loaded)return;
+  const mw=MO.before(main);
+  draw();
+  const s=!!query.trim();
+  MO.after(main,mw,{tab:s?"search":tab,cur:s?"":cur,depth:cur?chain(cur).length||1:0,sort:ls.get("sort","kind"),typing:document.activeElement===$("#q")});
+}
+function draw(){
   document.querySelectorAll(".tabs button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.tab===tab&&!query));
   const pr=problems(),du=dueCount();
   $("#cntCheck").classList.toggle("off",!pr);$("#cntCheck").textContent=pr;
@@ -481,11 +489,13 @@ function openModal(html,init,cls){
     // Enter в поле — сохранить (в заметке Enter — новая строка)
     m.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.isComposing&&e.target.matches("input:not([type=checkbox])")){e.preventDefault();m.save()}});
   }
+  MO.opened(ov,m,had);
   return m;
 }
 function escClose(e){if(e.key==="Escape")guard(closeModal)}
 function closeModal(){
   const was=!!$("#modalRoot").firstChild;
+  MO.closed($("#modalRoot").firstChild);
   $("#modalRoot").innerHTML="";document.removeEventListener("keydown",escClose);
   if(was){quiet();popWin()}
   if(onClose){const f=onClose;onClose=null;f()}
@@ -534,7 +544,7 @@ function ask(text,btns,lines){return new Promise(res=>{
     close(btn?btn.v:null);
   });
   document.addEventListener("keydown",key,true);
-  document.body.appendChild(el);
+  document.body.appendChild(el);MO.asked(el);
   (el.querySelector(".btn:not(.danger):not(.del)")||el.querySelector(".btn")).focus();
 })}
 const SAVE_ASK=[{v:"no",label:"Не сохранять",cls:"danger"},{v:null,label:"Остаться"},{v:"yes",label:"Сохранить",cls:"pri"}];
@@ -838,7 +848,7 @@ function exportFile(){
 }
 
 let tt=null;
-function toast(msg){let el=$(".toast");if(!el){el=document.createElement("div");el.className="toast";el.setAttribute("role","status");document.body.appendChild(el)}el.textContent=msg;clearTimeout(tt);tt=setTimeout(()=>el.remove(),/^Не удалось/.test(msg)?7000:2600)}
+function toast(msg){let el=$(".toast");const isNew=!el;if(!el){el=document.createElement("div");el.className="toast";el.setAttribute("role","status");document.body.appendChild(el)}el.textContent=msg;clearTimeout(tt);MO.toastIn(el,isNew);tt=setTimeout(()=>MO.toastOut(el),/^Не удалось/.test(msg)?7000:2600)}
 
 if("serviceWorker" in navigator&&location.protocol==="https:")navigator.serviceWorker.register("sw.js").catch(e=>console.error(e));
 // Закрыли раньше, чем всё ушло: браузер разбудит sw.js, когда есть связь, и придёт уведомление (sw.js, tellUnsent).

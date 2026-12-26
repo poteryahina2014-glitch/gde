@@ -58,7 +58,7 @@ t=await s("кроватью");ok("заметка места",$$(".meta mark").so
 t=await s("<b>zzz");ok("ничего",/Ничего не нашлось: «<b>zzz»/.test(t),t);
 await s("");
 // вещь: вопрос, Enter, пустое имя, предел
-await open("Провод HDMI");key(document.body,"Escape");await W(100);ok("без правок Esc закрывает сразу",!$(".modal"));await W(500);
+await open("Провод HDMI");key(document.body,"Escape");await W(100);ok("без правок Esc закрывает сразу",!$("#modalRoot .modal"));await W(500);
 await open("Провод HDMI");type($("#iNote"),"новое");key(document.body,"Escape");await W(100);ok("вопрос",/Сохранить изменения/.test($(".ask").innerText));
 $$(".ask .btn")[0].click();await W(50);ok("сразу не принимается",!!$(".ask"));
 await askBtn("Остаться");ok("осталась",$("#iNote")&&$("#iNote").value==="новое");
